@@ -4,6 +4,8 @@ import { notFound } from 'next/navigation';
 import { PLATFORM_PRESETS, type PlatformId } from '@shorts/platform-presets';
 import { Video, CheckCircle2, ArrowRight, ShieldAlert, Cpu } from 'lucide-react';
 
+import { APP_CONFIG } from '@/config/app';
+
 export async function generateStaticParams() {
   return Object.keys(PLATFORM_PRESETS).map((slug) => ({ slug }));
 }
@@ -15,11 +17,19 @@ export async function generateMetadata({
 }) {
   const { slug } = await params;
   const preset = PLATFORM_PRESETS[slug as PlatformId];
-  if (!preset) return { title: 'Platform Not Found | ShortsEngine' };
+  if (!preset) return { title: 'Platform Not Found | PulseCut AI' };
 
   return {
-    title: `${preset.name} Video Specs & Safe Zones (60 FPS) | ShortsEngine`,
-    description: `Official ${preset.name} aspect ratios, maximum dimensions, UI safe margins, and 60 FPS CFR rendering requirements.`,
+    title: `${preset.name} Video Specs & Safe Zones | PulseCut AI`,
+    description: `${preset.name} aspect ratios, dimensions, UI safe margins, and rendering specs supported by PulseCut AI remote workers.`,
+    alternates: { canonical: `${APP_CONFIG.url}/platforms/${slug}` },
+    openGraph: {
+      title: `${preset.name} Video Specs & Safe Zones | PulseCut AI`,
+      description: `Official ${preset.name} safe margins and formatting specs for PulseCut AI.`,
+      url: `${APP_CONFIG.url}/platforms/${slug}`,
+      siteName: 'PulseCut AI',
+      type: 'website',
+    },
   };
 }
 
@@ -47,8 +57,8 @@ export default async function PlatformDetailPage({
           {preset.name} Video Specs & Safe Zones
         </h1>
         <p className="text-sm sm:text-base text-gray-300 max-w-3xl leading-relaxed">
-          {preset.tagline} ShortsEngine automatically aligns subtitles, hooks, and subject crops
-          strictly within these boundaries.
+          {preset.tagline} PulseCut AI aligns subtitles, hooks, and subject crops within these
+          platform boundaries.
         </p>
       </div>
 

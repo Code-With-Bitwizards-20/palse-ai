@@ -44,10 +44,12 @@
 ### Media Worker (Docker — FFmpeg)
 | Provider | Free Tier | Honest Assessment |
 |---|---|---|
-| **Railway** ✅ | $5 credit/month | **Best cheapest option.** Not permanently free — but $5/month goes a long way with auto-sleep. |
-| Render | 512 MB RAM, 0.1 CPU | ⚠️ **Too slow for FFmpeg video processing.** Transcoding will time out. |
-| Fly.io | 256 MB RAM | ⚠️ **Insufficient RAM** for FFmpeg with large video files. |
-| **Self-host** ✅ | Your own server | **Recommended for heavy use.** Even a $4/month DigitalOcean Droplet (1 GB RAM) handles CPU encoding fine. Home server or NAS also works. |
+| **Hugging Face Spaces (Docker SDK)** | **2 vCPU, 16 GB RAM** (no card) | **Best free RAM allowance for FFmpeg/Whisper Docker builds.** Public Spaces sleep after inactivity with cold-start delay; store `WORKER_SECRET` in Space Secrets only. |
+| **Oracle Cloud Always Free (Ampere ARM)** | **4 ARM cores, 24 GB RAM** | **Always-on 24/7 free VPS.** Requires credit card verification and capacity depends on region; manual Docker + TLS setup required. |
+| **Railway** | Limited trial / $5 credit | Easy Docker deploy; free credit is limited rather than permanently unlimited. |
+| **Render** | 512 MB RAM, 0.1 CPU | **Insufficient RAM and sleeps after 15m inactivity** for heavy 1080p FFmpeg encoding. |
+| **Fly.io** | Minimal free VM | **Insufficient free RAM** for HD FFmpeg encoding. |
+| **Self-Host (Home Server / Local Docker + Cloudflare Tunnel)** | Free software | Run `docker compose up -d worker` behind Cloudflare Tunnel (`cloudflared`) for a private HTTPS `MEDIA_WORKER_URL` with zero third-party limits. |
 
 ### Redis (Job Queue)
 | Provider | Free Tier | Notes |

@@ -117,14 +117,20 @@ function runCommandText(cmd: string, args: string[]): Promise<string> {
 
 /**
  * Execute FFmpeg safely using structured argument array without shell execution.
- * Parses stdout/stderr for deterministic progress updates.
+ * Parses stdout/stderr for deterministic progress updates and supports cancellation + timeout.
  */
 export async function runFfmpeg(
   args: string[],
   onProgress?: FfmpegProgressCallback,
-  totalDurationSeconds?: number
+  totalDurationSeconds?: number,
+  options?: { signal?: AbortSignal; timeoutMs?: number }
 ): Promise<{ success: boolean; stderr: string }> {
   return new Promise((resolve, reject) => {
+    if (options?.signal?.aborted) {
+      reject(new Error('Job cancelled before FFmpeg execution'));
+      return;
+    }
+
     // Add progress to pipe:1 if progress monitoring requested
     const fullArgs = onProgress ? ['-progress', 'pipe:1', ...args] : args;
 
@@ -133,6 +139,38 @@ export async function runFfmpeg(
     });
 
     let stderr = '';
+    let settled = false;
+
+    const cleanup = () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (options?.signal) options.signal.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        child.kill('SIGTERM');
+        setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch { /* ignore */ }
+        }, 2000);
+      } catch { /* ignore */ }
+      reject(new Error('FFmpeg job cancelled by user'));
+    };
+
+    options?.signal?.addEventListener('abort', onAbort, { once: true });
+
+    const timeoutMs = options?.timeoutMs ?? Number(process.env.JOB_TIMEOUT_MS || 900_000);
+    const timeoutId = timeoutMs > 0
+      ? setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          reject(new Error(`FFmpeg execution timed out after ${Math.round(timeoutMs / 1000)}s`));
+        }, timeoutMs)
+      : null;
 
     if (onProgress) {
       child.stdout.on('data', (chunk) => {
@@ -168,13 +206,22 @@ export async function runFfmpeg(
 
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
+      if (stderr.length > 32768) {
+        stderr = stderr.slice(-16384);
+      }
     });
 
     child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(new Error(`Failed to spawn FFmpeg: ${err.message}`));
     });
 
     child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       if (code === 0) {
         resolve({ success: true, stderr });
       } else {

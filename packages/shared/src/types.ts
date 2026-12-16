@@ -18,7 +18,8 @@ export type JobStage =
   | 'QUALITY_CHECKS'
   | 'PREPARING_DOWNLOADS'
   | 'COMPLETED'
-  | 'FAILED';
+  | 'FAILED'
+  | 'CANCELLED';
 
 export interface StageInfo {
   stage: JobStage;
@@ -133,6 +134,49 @@ export interface RenderVariant {
   createdAt: string;
 }
 
+export type AspectRatioOption = '9:16' | '1:1' | '4:5' | '16:9';
+
+export type TranscriptionEngine =
+  | 'whisper-cli'
+  | 'faster-whisper'
+  | 'huggingface-whisper'
+  | 'acoustic-segmentation'
+  | 'manual-user';
+
+export interface CaptionStyleConfig {
+  fontFamily?: string;
+  fontSize?: number; // px relative to 1080p height/width reference
+  textColor?: string; // hex #RRGGBB
+  highlightColor?: string; // hex #RRGGBB
+  backgroundColor?: string; // hex #RRGGBB
+  backgroundOpacity?: number; // 0 to 1
+  textAlign?: 'left' | 'center' | 'right';
+  xPercent?: number; // 5 to 95 (left-to-right center coordinate)
+  yPercent?: number; // 5 to 95 (top-to-bottom center coordinate)
+  uppercase?: boolean;
+}
+
+export interface CustomSubtitleCueInput {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface CustomClipSpec {
+  clipIndex: number;
+  startTime: number;
+  endTime: number;
+  title?: string;
+  hookText?: string;
+  aspectRatio?: AspectRatioOption;
+  reframeStrategy?: string;
+  cropCenterX?: number;
+  cropCenterY?: number;
+  subtitleThemeId?: string;
+  captionStyle?: CaptionStyleConfig;
+  subtitlesOverride?: CustomSubtitleCueInput[];
+}
+
 export interface GeneratedClip {
   id: string;
   projectId: string;
@@ -140,6 +184,7 @@ export interface GeneratedClip {
   startTime: number;
   endTime: number;
   duration: number;
+  aspectRatio?: AspectRatioOption;
   status: 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED';
   mainTopic: string;
   summary: string;
@@ -149,11 +194,16 @@ export interface GeneratedClip {
   alternativeHooks: HookOption[];
   transcriptSegments: TranscriptSegment[];
   subtitleThemeId: string;
+  captionStyle?: CaptionStyleConfig;
   reframeStrategy: string;
   cropTimeline: CropKeyframe[];
   socialMetadata: Record<PlatformId, SocialPostingCopy>;
   cleanFilename: string;
   detailedFilename: string;
+  mp4File?: string;
+  srtFile?: string;
+  vttFile?: string;
+  sourceFilePath?: string;
   renders: Record<string, RenderVariant>;
   previewVideoUrl?: string;
   previewThumbnailUrl?: string;
@@ -168,9 +218,11 @@ export interface JobProgressEvent {
   stage: JobStage;
   stageLabel: string;
   percent: number; // 0 to 100
+  clipPercent?: number; // 0 to 100 for current clip
   estimatedRemainingSeconds?: number;
   currentClipIndex?: number;
   totalClips?: number;
+  transcriptionEngine?: TranscriptionEngine;
   errorMessage?: string;
   timestamp: string;
 }

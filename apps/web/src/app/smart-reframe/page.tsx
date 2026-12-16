@@ -2,38 +2,52 @@ import React from 'react';
 import Link from 'next/link';
 import { Maximize2, Sparkles, ShieldCheck, ArrowRight, Eye, Smartphone } from 'lucide-react';
 import type { Metadata } from 'next';
+import { APP_CONFIG } from '@/config/app';
 
 export const metadata: Metadata = {
-  title: 'Smart Reframe — Horizontal to Vertical 9:16 Video AI | PulseCut',
+  title: 'Smart Reframe — 9:16, 1:1, 4:5 & 16:9 Video Framing | PulseCut AI',
   description:
-    'Convert horizontal 16:9 widescreen footage into vertical 9:16 Shorts without camera jitter. Face tracking, cinematic pan, and blurred background fallback.',
+    'Convert widescreen 16:9 videos into 9:16 vertical, 1:1 square, or 4:5 portrait clips on remote FFmpeg workers with gameplay HUD framing and blurred backgrounds.',
+  alternates: { canonical: `${APP_CONFIG.url}/smart-reframe` },
+  openGraph: {
+    title: 'Smart Reframe — 9:16, 1:1, 4:5 & 16:9 Video Framing | PulseCut AI',
+    description: 'Remote FFmpeg aspect-ratio cropping, blurred letterbox backgrounds, and GTA/gaming HUD framing.',
+    url: `${APP_CONFIG.url}/smart-reframe`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Smart Reframe — PulseCut AI',
+    description: 'Convert widescreen videos into vertical 9:16 and 4:5 clips remotely via FFmpeg.',
+  },
 };
 
 export default function SmartReframePage() {
   const modes = [
     {
       title: 'AI Smart Pan',
-      desc: 'Cinematic eased motion that gently glides across widescreen scenes without jerky sudden cuts.',
+      desc: 'Smoothed framing coordinates that transition cleanly across widescreen scenes on the remote worker.',
     },
     {
-      title: 'Face Focus',
-      desc: 'Tracks human faces using on-device vision landmarks and keeps the active speaker centered.',
+      title: 'Face / Speaker Focus',
+      desc: 'Configurable horizontal and vertical focal centers tailored to podcasts, talking-head videos, and interviews.',
     },
     {
       title: 'Fit + Blur Background',
-      desc: 'Preserves the entire original 16:9 frame in the center while filling the 9:16 canvas with an ambient blurred version.',
+      desc: 'Preserves the full 16:9 source frame centered inside a 9:16 canvas with an FFmpeg box-blurred background fill.',
     },
     {
-      title: 'Speaker Focus (Interviews)',
-      desc: 'Intelligently follows conversational cadence between multiple people on screen.',
+      title: 'Multi-Aspect Outputs',
+      desc: 'Render to 9:16 Shorts/Reels, 1:1 Square feeds, 4:5 Portrait, or 16:9 widescreen directly via remote FFmpeg.',
     },
     {
       title: 'Gameplay Focus',
-      desc: 'Avoids cropping critical HUD action and weapon crosshairs in gaming video recordings.',
+      desc: 'Calibrated focal offsets for HUD elements, radar zones, and weapon crosshairs in GTA and gaming footage.',
     },
     {
       title: 'Manual Pan Control',
-      desc: 'Fine-tune exact horizontal pan offset from 0% left to 100% right with instant live preview.',
+      desc: 'Adjust horizontal focal anchor from 10% left to 90% right inside the Studio preview.',
     },
   ];
 
@@ -51,7 +65,7 @@ export default function SmartReframePage() {
           </span>
         </h1>
         <p className="text-sm sm:text-base text-slate-300">
-          PulseCut Local AI analyses your video frames directly on your GPU to produce stabilized, jitter-free 9:16 vertical compositions.
+          PulseCut AI reframes widescreen footage on remote FFmpeg media workers into crisp 9:16, 1:1, 4:5, and 16:9 outputs.
         </p>
         <div className="pt-2">
           <Link
@@ -74,7 +88,7 @@ export default function SmartReframePage() {
             <div className="h-10 w-10 rounded-xl bg-brand-500/10 border border-brand-500/20 flex items-center justify-center text-brand-400">
               <Smartphone className="h-5 w-5" />
             </div>
-            <h3 className="text-lg font-bold text-white">{m.title}</h3>
+            <h2 className="text-lg font-bold text-white">{m.title}</h2>
             <p className="text-xs text-slate-400 leading-relaxed">{m.desc}</p>
           </div>
         ))}

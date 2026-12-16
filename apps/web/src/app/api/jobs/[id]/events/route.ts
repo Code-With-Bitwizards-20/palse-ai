@@ -1,27 +1,48 @@
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const WORKER_URL = process.env.MEDIA_WORKER_URL ?? 'http://localhost:8080';
+import { resolveWorkerEndpoint, buildWorkerHeaders } from '@/lib/workerClient';
 
 export async function GET(
   _request: Request,
-  { params }: { params: Promise<{ id: string }> },
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const worker = resolveWorkerEndpoint();
 
-  let workerRes: Response;
-  try {
-    workerRes = await fetch(`${WORKER_URL}/api/jobs/${encodeURIComponent(id)}/events`, {
-      headers: { Accept: 'text/event-stream' },
-    });
-  } catch {
-    // Emit a single error event so the browser EventSource gets something useful
+  if (!worker.url) {
     const errorStream = new ReadableStream({
       start(controller) {
         controller.enqueue(
           new TextEncoder().encode(
-            'data: {"type":"error","error":"Worker unavailable","code":"WORKER_UNAVAILABLE"}\n\n',
-          ),
+            `data: ${JSON.stringify({ type: 'error', error: worker.reason || 'Worker unavailable', code: 'WORKER_UNAVAILABLE' })}\n\n`
+          )
+        );
+        controller.close();
+      },
+    });
+    return new Response(errorStream, {
+      status: 503,
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      },
+    });
+  }
+
+  let workerRes: Response;
+  try {
+    workerRes = await fetch(`${worker.url}/api/jobs/${encodeURIComponent(id)}/events`, {
+      headers: buildWorkerHeaders({ Accept: 'text/event-stream' }),
+    });
+  } catch {
+    const errorStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            'data: {"type":"error","error":"Worker unavailable","code":"WORKER_UNAVAILABLE"}\n\n'
+          )
         );
         controller.close();
       },
@@ -41,8 +62,8 @@ export async function GET(
       start(controller) {
         controller.enqueue(
           new TextEncoder().encode(
-            `data: {"type":"error","error":"Worker returned ${workerRes.status}","code":"WORKER_ERROR"}\n\n`,
-          ),
+            `data: {"type":"error","error":"Worker returned ${workerRes.status}","code":"WORKER_ERROR"}\n\n`
+          )
         );
         controller.close();
       },
@@ -57,7 +78,6 @@ export async function GET(
     });
   }
 
-  // Pipe the SSE stream from worker straight to the browser
   const readable = new ReadableStream({
     async start(controller) {
       const reader = workerRes.body!.getReader();

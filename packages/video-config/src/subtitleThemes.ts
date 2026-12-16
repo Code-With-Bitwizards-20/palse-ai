@@ -338,6 +338,20 @@ export const SUBTITLE_THEMES: Record<SubtitleThemeId, SubtitleTheme> = {
   },
 };
 
-export function getSubtitleTheme(id: SubtitleThemeId): SubtitleTheme {
-  return SUBTITLE_THEMES[id] || SUBTITLE_THEMES['bold-creator'];
+const THEME_ALIASES: Record<string, SubtitleThemeId> = {
+  creator: 'bold-creator',
+  'bold-yellow': 'high-energy',
+  'clean-white': 'clean-minimal',
+  minimal: 'clean-minimal',
+  'word-highlight': 'karaoke-highlight',
+  karaoke: 'karaoke-highlight',
+  podcast: 'podcast-style',
+  gaming: 'gaming-edge',
+  neon: 'neon-glow',
+  cinematic: 'cinematic-serif',
+};
+
+export function getSubtitleTheme(id: string): SubtitleTheme {
+  const mappedId = THEME_ALIASES[id] ?? (id as SubtitleThemeId);
+  return SUBTITLE_THEMES[mappedId] || SUBTITLE_THEMES['bold-creator'];
 }

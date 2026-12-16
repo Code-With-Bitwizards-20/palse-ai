@@ -1,0 +1,95 @@
+/**
+ * Shared client & security utilities for Next.js API routes communicating
+ * with the remote media worker.
+ */
+
+export interface WorkerEndpointConfig {
+  url: string | null;
+  reason?: string;
+}
+
+const DEFAULT_LOCAL_WORKER = 'http://localhost:8080';
+
+export function resolveWorkerEndpoint(): WorkerEndpointConfig {
+  const configured = (process.env.MEDIA_WORKER_URL || '').trim().replace(/\/+$/, '');
+  if (configured) {
+    return { url: configured };
+  }
+
+  // On cloud hosting (e.g. Vercel), silently falling back to localhost:8080 is invalid.
+  if (process.env.VERCEL === '1' || process.env.NETLIFY === 'true') {
+    return {
+      url: null,
+      reason:
+        'MEDIA_WORKER_URL is not configured in cloud environment variables. Deploy services/media-worker and set MEDIA_WORKER_URL.',
+    };
+  }
+
+  return { url: DEFAULT_LOCAL_WORKER };
+}
+
+export function buildWorkerHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  const secret = (process.env.WORKER_SECRET || '').trim();
+  if (secret && secret !== 'change-this-to-a-random-32-char-secret') {
+    headers['Authorization'] = `Bearer ${secret}`;
+    headers['X-Worker-Secret'] = secret;
+  }
+  return headers;
+}
+
+export function workerUnavailableResponse(reason?: string) {
+  return Response.json(
+    {
+      success: false,
+      error: reason || 'Remote media worker is currently unavailable.',
+      code: 'WORKER_UNAVAILABLE',
+    },
+    { status: 503 }
+  );
+}
+
+// ─────────────────────────── In-Memory Rate Limiting ──────────────────────────
+const rateLimitStore = new Map<string, number[]>();
+
+export function checkRateLimit(
+  request: Request,
+  bucket: string,
+  maxRequests: number = 30,
+  windowMs: number = 60_000
+): { allowed: boolean; retryAfterSeconds?: number } {
+  const ipHeader =
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip') ||
+    'local';
+  const key = `${bucket}:${ipHeader}`;
+  const now = Date.now();
+  const windowStart = now - windowMs;
+
+  const timestamps = (rateLimitStore.get(key) || []).filter((ts) => ts > windowStart);
+  if (timestamps.length >= maxRequests) {
+    const oldest = timestamps[0] || now;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    rateLimitStore.set(key, timestamps);
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  timestamps.push(now);
+  rateLimitStore.set(key, timestamps);
+
+  // Prevent unbounded growth across long uptimes
+  if (rateLimitStore.size > 2000) {
+    for (const [k, list] of rateLimitStore.entries()) {
+      if (list.every((ts) => ts <= windowStart)) rateLimitStore.delete(k);
+    }
+  }
+
+  return { allowed: true };
+}
+
+export function checkPersonalAccessPasscode(request: Request): boolean {
+  const required = (process.env.PERSONAL_ACCESS_KEY || '').trim();
+  if (!required) return true;
+  const provided = (request.headers.get('x-access-key') || '').trim();
+  return provided === required;
+}

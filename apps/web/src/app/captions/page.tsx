@@ -3,10 +3,25 @@ import Link from 'next/link';
 import { SUBTITLE_THEMES } from '@shorts/video-config';
 import { Type, Sparkles, Check, ArrowRight, Shield } from 'lucide-react';
 
+import { APP_CONFIG } from '@/config/app';
+
 export const metadata = {
-  title: 'Karaoke Subtitle Engine — 10+ Dynamic Themes | ShortsEngine',
+  title: 'Subtitle Typography & Themes Gallery — PulseCut AI',
   description:
-    'Explore professional short-form subtitle styles with word-level karaoke highlighting, native ASS burn-in, and strict social safe zone protection.',
+    'Explore 10+ short-form subtitle themes with karaoke word highlighting, customizable backgrounds, draggable positioning, and ASS burn-in via PulseCut AI.',
+  alternates: { canonical: `${APP_CONFIG.url}/captions` },
+  openGraph: {
+    title: 'Subtitle Typography & Themes Gallery — PulseCut AI',
+    description: '10+ customizable creator subtitle themes with platform safe-zone alignment.',
+    url: `${APP_CONFIG.url}/captions`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Subtitle Typography & Themes Gallery — PulseCut AI',
+    description: 'Explore short-form subtitle themes rendered remotely by FFmpeg libass.',
+  },
 };
 
 export default function CaptionsPage() {

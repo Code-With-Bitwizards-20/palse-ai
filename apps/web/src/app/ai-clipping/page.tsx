@@ -2,10 +2,26 @@ import React from 'react';
 import Link from 'next/link';
 import { Scissors, Sparkles, CheckCircle2, ArrowRight, ShieldCheck, Film } from 'lucide-react';
 
+import { APP_CONFIG } from '@/config/app';
+
 export const metadata = {
-  title: 'AI Clipping Modes — Sequential Split & AI Highlights | ShortsEngine',
+  title: 'AI Clipping Modes — Multi-Duration & Sequential Splits | PulseCut AI',
   description:
-    'Discover Mode A (Exact Sequential Split) and Mode B (AI Highlights) with grounded Engagement Potential scoring and zero footage duplication.',
+    'Generate 15s, 30s, 60s, and 90s clips in batch, split full videos sequentially, or cut custom timestamp ranges on remote PulseCut AI workers.',
+  alternates: { canonical: `${APP_CONFIG.url}/ai-clipping` },
+  openGraph: {
+    title: 'AI Clipping Modes — Multi-Duration & Sequential Splits | PulseCut AI',
+    description:
+      'Generate 15s–90s batch clips or custom highlight cuts with remote FFmpeg workers.',
+    url: `${APP_CONFIG.url}/ai-clipping`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'AI Clipping Modes — PulseCut AI',
+    description: 'Create 15s, 30s, 45s, 60s, and 90s clips with zero client CPU encoding.',
+  },
 };
 
 export default function AiClippingPage() {
@@ -19,8 +35,7 @@ export default function AiClippingPage() {
           Two Powerful Clipping Modes
         </h1>
         <p className="text-sm sm:text-base text-gray-300">
-          Whether you want every second preserved sequentially or wish to extract the highest
-          engagement standalone highlights, ShortsEngine delivers exact results.
+          Whether you want multi-duration batches (15s/30s/60s/90s), full sequential splits, or custom timestamp ranges, PulseCut AI renders exact MP4 segments remotely.
         </p>
       </div>
 

@@ -71,7 +71,7 @@ export default function HomePage() {
           </h1>
 
           <p className="mx-auto max-w-2xl text-base sm:text-lg text-slate-200 leading-relaxed font-normal">
-            Upload your video. Our remote AI workers analyze, clip, reframe, and caption. Download your finished Shorts.
+            Upload your video or preview YouTube timestamps. Generate 15s, 30s, 60s, and 90s clips in 9:16, 1:1, 4:5, or 16:9 with draggable captions rendered on remote FFmpeg workers.
           </p>
 
           {/* Primary Action Buttons */}
@@ -142,9 +142,9 @@ export default function HomePage() {
             <div className="h-10 w-10 rounded-xl bg-accent-cyan/10 border border-accent-cyan/20 flex items-center justify-center text-accent-cyan font-bold">
               2
             </div>
-            <h3 className="text-lg font-bold text-white">Smart 9:16 Reframe</h3>
+            <h3 className="text-lg font-bold text-white">Multi-Aspect Reframing</h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Horizontal video is intelligently reframed using face tracking, AI Smart Pan, or cinematic Fit+Blur background.
+              Reframe horizontal video into 9:16, 1:1, 4:5, or 16:9 with focal pan control, Gaming HUD framing, or Fit+Blur backgrounds.
             </p>
           </div>
 
@@ -152,9 +152,9 @@ export default function HomePage() {
             <div className="h-10 w-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 font-bold">
               3
             </div>
-            <h3 className="text-lg font-bold text-white">Kinetic Subtitles &amp; Hooks</h3>
+            <h3 className="text-lg font-bold text-white">Draggable &amp; Styled Captions</h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Generate opening hook headlines and animated word-highlight captions inside platform-safe zones.
+              Drag caption boxes inside the mobile phone preview, customize fonts and backgrounds, and burn them remotely with libass.
             </p>
           </div>
 
@@ -162,9 +162,9 @@ export default function HomePage() {
             <div className="h-10 w-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 font-bold">
               4
             </div>
-            <h3 className="text-lg font-bold text-white">Download Ready Shorts</h3>
+            <h3 className="text-lg font-bold text-white">Download Ready MP4s</h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              GPU-accelerated cloud encode outputs 60 FPS MP4 files ready to download. Source files deleted after 24 hours.
+              Remote FFmpeg workers encode MP4 clips (using GPU NVENC/QSV when available, or remote CPU libx264). Auto-cleaned after retention TTL.
             </p>
           </div>
         </div>

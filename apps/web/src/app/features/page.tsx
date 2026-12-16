@@ -12,10 +12,26 @@ import {
   ArrowRight,
 } from 'lucide-react';
 
+import { APP_CONFIG } from '@/config/app';
+
 export const metadata = {
-  title: 'Features — AI Smart Reframing, 60 FPS Conform & Subtitles | ShortsEngine',
+  title: 'Features — Cloud Reframing, Multi-Duration Clipping & Subtitles | PulseCut AI',
   description:
-    'Explore the deep media processing features of ShortsEngine: smart reframing, 60 FPS motion compensation, karaoke subtitles, and audio loudness normalization.',
+    'Explore PulseCut AI features: 15s–90s batch clipping, multi-aspect reframing (9:16, 1:1, 4:5, 16:9), draggable ASS subtitles, and ffprobe output validation.',
+  alternates: { canonical: `${APP_CONFIG.url}/features` },
+  openGraph: {
+    title: 'Features — PulseCut AI Cloud Media Studio',
+    description:
+      'Remote FFmpeg 9.0 pipelines, smart reframing, draggable subtitle burn-in, and EBU R128 loudness normalization.',
+    url: `${APP_CONFIG.url}/features`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Features — PulseCut AI',
+    description: 'Multi-duration cloud clipping, smart reframing, and remote caption burn-in.',
+  },
 };
 
 export default function FeaturesPage() {
@@ -68,8 +84,7 @@ export default function FeaturesPage() {
           Engineered for Media Precision
         </h1>
         <p className="text-sm sm:text-base text-gray-300">
-          Every component in ShortsEngine is built on native FFmpeg 9.0 pipelines and grounded AI
-          analysis. Zero fake progress bars or mockups.
+          Every component in PulseCut AI runs on remote FFmpeg pipelines and grounded acoustic analysis without fake progress bars or mockups.
         </p>
       </div>
 

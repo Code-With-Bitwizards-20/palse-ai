@@ -263,4 +263,31 @@ describe('PulseCut AI — Cloud-Powered Architecture Verification', () => {
     const content = fs.readFileSync(pgSchemaPath, 'utf-8');
     assert.ok(content.includes('provider = "postgresql"'), 'Must declare provider = postgresql');
   });
+
+  it('TEST 15: PhoneFramePreview supports draggable & arrow-key accessible caption positioning', () => {
+    const pfpPath = path.join(WEB_SRC, 'components/PhoneFramePreview.tsx');
+    assert.ok(fs.existsSync(pfpPath), 'PhoneFramePreview.tsx must exist');
+    const content = fs.readFileSync(pfpPath, 'utf-8');
+    assert.ok(content.includes('ArrowLeft') && content.includes('ArrowUp'), 'Must support keyboard arrow-key positioning');
+    assert.ok(content.includes('onPointerDown'), 'Must support pointer drag repositioning');
+    assert.ok(fileExists('apps/web/src/app/api/clips/render/route.ts'), 'Single-clip render API route must exist');
+    assert.ok(fileExists('apps/web/src/app/api/jobs/[id]/download/route.ts'), 'Batch zip download API route must exist');
+  });
+
+  it('TEST 16: SEO routes have no stale Local AI or ShortsEngine brand names', () => {
+    const seoFiles = [
+      'apps/web/src/app/ai-captions/page.tsx',
+      'apps/web/src/app/ai-clipping/page.tsx',
+      'apps/web/src/app/captions/page.tsx',
+      'apps/web/src/app/features/page.tsx',
+      'apps/web/src/app/platforms/page.tsx',
+      'apps/web/src/app/terms/page.tsx',
+      'apps/web/public/llms.txt',
+    ];
+    for (const rel of seoFiles) {
+      const text = readText(rel);
+      assert.ok(!text.includes('PulseCut Local AI'), `${rel} must not contain stale "PulseCut Local AI" branding`);
+      assert.ok(!text.includes('ShortsEngine'), `${rel} must not contain stale "ShortsEngine" branding`);
+    }
+  });
 });

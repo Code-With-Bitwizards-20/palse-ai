@@ -1,36 +1,48 @@
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const WORKER_URL = process.env.MEDIA_WORKER_URL ?? 'http://localhost:8080';
+import {
+  resolveWorkerEndpoint,
+  buildWorkerHeaders,
+  workerUnavailableResponse,
+  checkPersonalAccessPasscode,
+} from '@/lib/workerClient';
 
 export async function POST(request: Request) {
+  if (!checkPersonalAccessPasscode(request)) {
+    return Response.json({ success: false, error: 'Unauthorized.', code: 'UNAUTHORIZED' }, { status: 401 });
+  }
+
   let body: any;
   try {
     body = await request.json();
   } catch {
     return Response.json(
       { success: false, error: 'Invalid JSON payload.', code: 'BAD_REQUEST' },
-      { status: 400 },
+      { status: 400 }
     );
   }
 
-  const { uploadId, filename, projectId, selectedDurationSeconds = 30 } = body;
+  const { uploadId, filename, sourceFilePath, projectId, selectedDurationSeconds = 30 } = body;
 
   if (!uploadId || typeof uploadId !== 'string') {
     return Response.json(
       { success: false, error: 'Missing uploadId.', code: 'BAD_REQUEST' },
-      { status: 400 },
+      { status: 400 }
     );
   }
 
-  // Trigger processing job on remote worker
+  const worker = resolveWorkerEndpoint();
+  if (!worker.url) return workerUnavailableResponse(worker.reason);
+
   let workerRes: Response;
   try {
-    workerRes = await fetch(`${WORKER_URL}/api/jobs`, {
+    workerRes = await fetch(`${worker.url}/api/jobs`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildWorkerHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         uploadId,
+        sourceFilePath: sourceFilePath || filename,
         projectId: projectId || uploadId,
         filename,
         selectedDurationSeconds: Number(selectedDurationSeconds) || 30,
@@ -41,15 +53,26 @@ export async function POST(request: Request) {
     return Response.json(
       {
         success: false,
-        error: 'Remote worker unavailable for job dispatch.',
+        error: worker.reason || 'Remote worker unavailable for job dispatch.',
         code: 'WORKER_UNAVAILABLE',
         detail: err.message,
       },
-      { status: 503 },
+      { status: 503 }
     );
   }
 
   const workerData = await workerRes.json().catch(() => ({}));
+
+  if (!workerRes.ok) {
+    return Response.json(
+      {
+        success: false,
+        error: workerData.error || 'Worker rejected the completed upload job.',
+        code: workerData.code || 'WORKER_ERROR',
+      },
+      { status: workerRes.status }
+    );
+  }
 
   return Response.json(
     {
@@ -59,6 +82,6 @@ export async function POST(request: Request) {
       status: workerData.status || 'queued',
       message: 'Multipart upload completed and processing job queued.',
     },
-    { status: workerRes.ok ? 200 : workerRes.status },
+    { status: 202 }
   );
 }

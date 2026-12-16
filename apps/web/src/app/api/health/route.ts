@@ -1,25 +1,31 @@
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const WORKER_URL = process.env.MEDIA_WORKER_URL ?? 'http://localhost:8080';
+import { resolveWorkerEndpoint, buildWorkerHeaders } from '@/lib/workerClient';
 
 export async function GET() {
+  const worker = resolveWorkerEndpoint();
   let workerHealth: unknown = null;
 
-  try {
-    const res = await fetch(`${WORKER_URL}/health`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.ok) {
-      workerHealth = await res.json();
+  if (worker.url) {
+    try {
+      const res = await fetch(`${worker.url}/health`, {
+        headers: buildWorkerHeaders(),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (res.ok) {
+        workerHealth = await res.json();
+      }
+    } catch {
+      // Worker unreachable — workerHealth stays null
     }
-  } catch {
-    // Worker unreachable — workerHealth stays null
   }
 
   return Response.json(
     {
       app: 'healthy',
+      workerConfigured: Boolean(worker.url),
+      workerReachable: Boolean(workerHealth),
       worker: workerHealth,
       timestamp: new Date().toISOString(),
     },
@@ -29,6 +35,6 @@ export async function GET() {
         'Cache-Control': 'no-store',
         'Content-Security-Policy': "default-src 'none'",
       },
-    },
+    }
   );
 }

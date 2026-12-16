@@ -3,11 +3,26 @@ import Link from 'next/link';
 import { Type, Sparkles, ShieldCheck, ArrowRight, Zap, CheckCircle2 } from 'lucide-react';
 import type { Metadata } from 'next';
 import { SUBTITLE_THEMES } from '@/lib/subtitles';
+import { APP_CONFIG } from '@/config/app';
 
 export const metadata: Metadata = {
-  title: 'AI Captions & Kinetic Subtitle Engine — PulseCut Local AI',
+  title: 'AI Captions & Draggable Subtitle Burn-In — PulseCut AI',
   description:
-    'Generate viral word-highlight karaoke subtitles and animated kinetic captions directly in your browser with local Whisper AI. Zero API fees.',
+    'Customize caption position, font, color, and background opacity in phone-frame preview and burn animated subtitles remotely into MP4 clips with libass.',
+  alternates: { canonical: `${APP_CONFIG.url}/ai-captions` },
+  openGraph: {
+    title: 'AI Captions & Draggable Subtitle Burn-In — PulseCut AI',
+    description:
+      'Interactive caption placement, 12 themes, SRT/VTT exports, and remote FFmpeg ASS subtitle rendering.',
+    url: `${APP_CONFIG.url}/ai-captions`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'AI Captions & Draggable Subtitle Burn-In — PulseCut AI',
+    description: 'Position captions in a vertical phone preview and render them remotely into MP4 clips.',
+  },
 };
 
 export default function AiCaptionsPage() {
@@ -16,7 +31,7 @@ export default function AiCaptionsPage() {
       <div className="text-center space-y-4 max-w-3xl mx-auto">
         <div className="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 border border-brand-500/20 px-3.5 py-1 text-xs font-semibold text-brand-300">
           <Type className="h-3.5 w-3.5" />
-          <span>Word-Level Kinetic Caption Engine</span>
+          <span>Cloud-Rendered Kinetic Caption Engine</span>
         </div>
         <h1 className="text-4xl sm:text-6xl font-black text-white tracking-tight">
           Animated Subtitles That{' '}
@@ -25,7 +40,7 @@ export default function AiCaptionsPage() {
           </span>
         </h1>
         <p className="text-sm sm:text-base text-slate-300">
-          Powered by on-device Whisper models. Active word popping, multi-color themes, karaoke pacing, and platform safe-zone compliance.
+          Powered by remote Whisper / acoustic speech segmentation and editable subtitle cues. Drag captions anywhere inside the phone-frame preview and render crisp ASS overlays remotely.
         </p>
         <div className="pt-2">
           <Link

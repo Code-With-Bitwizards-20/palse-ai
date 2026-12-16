@@ -1,28 +1,28 @@
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const WORKER_URL = process.env.MEDIA_WORKER_URL ?? 'http://localhost:8080';
-
-function workerUnavailable() {
-  return Response.json(
-    { error: 'Remote worker unavailable. Please try again.', code: 'WORKER_UNAVAILABLE' },
-    { status: 503 },
-  );
-}
+import {
+  resolveWorkerEndpoint,
+  buildWorkerHeaders,
+  workerUnavailableResponse,
+} from '@/lib/workerClient';
 
 export async function GET(
   _request: Request,
-  { params }: { params: Promise<{ id: string }> },
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const worker = resolveWorkerEndpoint();
+  if (!worker.url) return workerUnavailableResponse(worker.reason);
 
   let workerRes: Response;
   try {
-    workerRes = await fetch(`${WORKER_URL}/api/jobs/${encodeURIComponent(id)}`, {
+    workerRes = await fetch(`${worker.url}/api/jobs/${encodeURIComponent(id)}`, {
+      headers: buildWorkerHeaders(),
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    return workerUnavailable();
+    return workerUnavailableResponse(worker.reason);
   }
 
   const data = await workerRes.json().catch(() => ({}));

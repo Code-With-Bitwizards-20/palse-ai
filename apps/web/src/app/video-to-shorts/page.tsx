@@ -2,11 +2,26 @@ import React from 'react';
 import Link from 'next/link';
 import { Cloud, Video, Sparkles, Zap, Smartphone, CheckCircle2, ArrowRight } from 'lucide-react';
 import type { Metadata } from 'next';
+import { APP_CONFIG } from '@/config/app';
 
 export const metadata: Metadata = {
-  title: 'Video to Shorts Converter — Cloud AI Media Processing',
+  title: 'Video to Shorts Converter — Multi-Duration Cloud Clipper | PulseCut AI',
   description:
-    'Convert long videos into viral 9:16 Shorts, TikToks, and Reels using remote cloud FFmpeg workers. 60 FPS rendering, kinetic subtitles, and platform presets.',
+    'Convert long videos into 15s, 30s, 60s, and 90s vertical Shorts, TikToks, and Reels using remote FFmpeg cloud workers, draggable captions, and phone-frame previews.',
+  alternates: { canonical: `${APP_CONFIG.url}/video-to-shorts` },
+  openGraph: {
+    title: 'Video to Shorts Converter — PulseCut AI',
+    description:
+      'Generate 15s–90s vertical or widescreen clips remotely on cloud workers with positioned captions.',
+    url: `${APP_CONFIG.url}/video-to-shorts`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Video to Shorts Converter — PulseCut AI',
+    description: 'Remote cloud video-to-shorts clipping in 9:16, 1:1, 4:5, and 16:9.',
+  },
 };
 
 export default function VideoToShortsPage() {

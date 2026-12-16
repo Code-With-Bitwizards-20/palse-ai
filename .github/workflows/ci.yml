@@ -1,0 +1,49 @@
+name: PulseCut AI CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install FFmpeg & Fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-liberation fonts-dejavu-core
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build packages & media-worker
+        run: |
+          npm run build --workspace=@shorts/platform-presets
+          npm run build --workspace=@shorts/video-config
+          npm run build --workspace=@shorts/shared
+          npm run build --workspace=@shorts/media-worker
+
+      - name: Run unit & integration tests
+        run: npm test
+
+      - name: TypeScript check (web & worker)
+        run: |
+          npx tsc -p apps/web/tsconfig.json --noEmit
+          npx tsc -p services/media-worker/tsconfig.json --noEmit
+
+      - name: Generate Prisma client & build Next.js app
+        run: |
+          npx prisma generate --schema=prisma/schema.prisma
+          npm run build --workspace=@shorts/web

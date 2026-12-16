@@ -1,23 +1,19 @@
-# PulseCut Local AI — In-Browser Video to Shorts Studio
+# PulseCut AI — Cloud-First Video Clipping Studio
 
-> PulseCut Local AI is a 100% in-browser, privacy-first AI video clipping and editing studio. It converts long horizontal videos into 60 FPS platform-ready vertical Shorts, TikToks, and Reels with zero cloud processing, zero server uploads, and zero API keys required.
+> PulseCut AI is a responsive Next.js video clipping platform built by Code With Bitwizards. Creators upload authorized videos or import permitted direct media URLs, preview YouTube links safely via official embeds + timestamp EDL export, and render 15s–90s vertical or widescreen clips remotely on portable Docker/FFmpeg media workers.
 
 ## Core Capabilities
-- **Local AI Clipping**: Split and reframe videos entirely on the client device using browser-native technologies.
-- **Hardware WebCodecs**: Real-time 60 FPS hardware-accelerated video rendering via GPU encoders (H.264/AVC).
-- **Kinetic Subtitles**: Word-level highlight captions with custom themes calibrated within platform safe zones.
-- **AI Smart Reframing**: Intelligent face focus, speaker tracking, and cinematic 9:16 aspect ratio transforms.
-- **Platform Presets**: Calibrated dimensions, bitrates, and safe-zones for YouTube Shorts, TikTok, Instagram Reels, X Clips, Threads, and LinkedIn Video.
+- **Multi-Duration Batch Clipping**: Generate 15s, 30s, 45s, 60s, and 90s clips or custom timestamp ranges in a single cloud job.
+- **Phone-Frame Preview & Draggable Captions**: Position subtitle overlays interactively (drag + keyboard arrows) with custom fonts, colors, background opacity, and alignments before remote FFmpeg ASS burn-in.
+- **YouTube Official Preview & Timestamps**: Preview permitted YouTube links with privacy-enhanced embeds and export timestamped chapters, JSON EDLs, and CSVs without unauthorized stream scraping.
+- **Smart Aspect Ratios**: Output 9:16, 1:1, 4:5, or 16:9 MP4 clips with focal panning, gameplay HUD framing, or blurred backgrounds.
+- **Platform Presets**: Calibrated dimensions and safe-zone overlays for YouTube Shorts, TikTok, Instagram Reels, Facebook Reels, X, and Threads.
 
-## Key Studio Pages & Architecture
-- [Studio](/studio): The full in-browser timeline editor, live preview canvas, and WebCodecs export engine.
-- [Features](/features): Deep technical breakdown of client-side video processing, privacy architecture, and supported codecs.
-- [Video to Shorts](/video-to-shorts): Quick conversion guide and workflow for repurposing long-form content.
-- [Smart Reframe](/smart-reframe): AI face and motion-tracking reframing details.
-- [Platforms](/platforms): Platform specifications, aspect ratios, and safe-zone rules.
-- [Privacy Manifesto](/privacy): Complete zero-upload, zero-retention privacy documentation.
-
-## Privacy & Security Guarantees
-- Videos are processed locally using WebCodecs and Web Audio API.
-- No user footage, audio, or metadata ever leaves the browser tab.
-- Operates offline or in air-gapped environments once loaded.
+## Key Studio Pages
+- [Studio](/studio): Upload/URL ingestion, multi-duration batch planner, draggable phone-frame caption preview, live SSE progress + cancel, and remote MP4 downloads.
+- [Features](/features): Remote FFmpeg worker pipeline, smart reframing, subtitle burn-in, and ffprobe validation.
+- [Video to Shorts](/video-to-shorts): Long-form to 15s–90s vertical conversion workflow.
+- [AI Captions](/ai-captions): Customizable caption themes and remote subtitle burn-in.
+- [Smart Reframe](/smart-reframe): Aspect-ratio conversion modes and framing options.
+- [Platforms](/platforms): Safe-zone specs for social short-form channels.
+- [Privacy](/privacy): Transit encryption, configurable artifact cleanup retention, and creator copyright ownership.

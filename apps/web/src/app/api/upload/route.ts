@@ -1,7 +1,13 @@
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const WORKER_URL = process.env.MEDIA_WORKER_URL ?? 'http://localhost:8080';
+import {
+  resolveWorkerEndpoint,
+  buildWorkerHeaders,
+  workerUnavailableResponse,
+  checkRateLimit,
+  checkPersonalAccessPasscode,
+} from '@/lib/workerClient';
 
 const MAX_BYTES = 500 * 1024 * 1024; // 500 MB
 
@@ -11,24 +17,34 @@ const ALLOWED_MIME_TYPES = new Set([
   'video/quicktime',
   'video/x-msvideo',
   'video/avi',
+  'video/x-matroska',
 ]);
 
-function workerUnavailable() {
-  return Response.json(
-    { error: 'Remote worker unavailable. Please try again.', code: 'WORKER_UNAVAILABLE' },
-    { status: 503 },
-  );
-}
-
 export async function POST(request: Request) {
-  // Validate Content-Length early if the browser sends it
+  if (!checkPersonalAccessPasscode(request)) {
+    return Response.json({ error: 'Unauthorized access passcode.', code: 'UNAUTHORIZED' }, { status: 401 });
+  }
+
+  const rl = checkRateLimit(request, 'upload', 20, 60_000);
+  if (!rl.allowed) {
+    return Response.json(
+      { error: 'Rate limit exceeded. Please wait before uploading again.', code: 'RATE_LIMITED' },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds ?? 60) } }
+    );
+  }
+
+  const worker = resolveWorkerEndpoint();
+  if (!worker.url) {
+    return workerUnavailableResponse(worker.reason);
+  }
+
   const contentLength = request.headers.get('content-length');
   if (contentLength !== null) {
     const bytes = parseInt(contentLength, 10);
     if (!isNaN(bytes) && bytes > MAX_BYTES) {
       return Response.json(
         { error: 'File exceeds the 500 MB size limit.', code: 'FILE_TOO_LARGE' },
-        { status: 413 },
+        { status: 413 }
       );
     }
   }
@@ -45,50 +61,48 @@ export async function POST(request: Request) {
     return Response.json({ error: 'No file field found in form data.', code: 'BAD_REQUEST' }, { status: 400 });
   }
 
-  // Validate MIME type
   const mimeType = file.type.split(';')[0].trim().toLowerCase();
-  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+  const hasVideoExtension = /\.(mp4|webm|mov|avi|mkv|m4v)$/i.test(file.name);
+  if ((!mimeType || !ALLOWED_MIME_TYPES.has(mimeType)) && !hasVideoExtension) {
     return Response.json(
       {
-        error: `Unsupported file type "${mimeType}". Allowed: mp4, webm, mov, avi.`,
+        error: `Unsupported file type "${mimeType || file.name}". Allowed: mp4, webm, mov, mkv, avi.`,
         code: 'INVALID_MIME_TYPE',
       },
-      { status: 415 },
+      { status: 415 }
     );
   }
 
-  // Validate actual size
   if (file.size > MAX_BYTES) {
     return Response.json(
       { error: 'File exceeds the 500 MB size limit.', code: 'FILE_TOO_LARGE' },
-      { status: 413 },
+      { status: 413 }
     );
   }
 
-  // Forward to worker
   const workerForm = new FormData();
   workerForm.append('file', file, file.name);
 
   let workerRes: Response;
   try {
-    workerRes = await fetch(`${WORKER_URL}/api/upload`, {
+    workerRes = await fetch(`${worker.url}/api/upload`, {
       method: 'POST',
+      headers: buildWorkerHeaders(),
       body: workerForm,
-      signal: AbortSignal.timeout(120_000), // 2 min for large uploads
+      signal: AbortSignal.timeout(120_000),
     });
   } catch {
-    return workerUnavailable();
+    return workerUnavailableResponse(worker.reason);
   }
 
   if (!workerRes.ok) {
     const text = await workerRes.text().catch(() => '');
     return Response.json(
       { error: 'Worker rejected the upload.', code: 'WORKER_ERROR', detail: text },
-      { status: workerRes.status },
+      { status: workerRes.status }
     );
   }
 
   const data = await workerRes.json();
-  // Return: { jobId, filePath, originalName, sizeBytes }
   return Response.json(data, { status: 200 });
 }

@@ -2,27 +2,40 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/prisma';
-
-const WORKER_URL = process.env.MEDIA_WORKER_URL ?? 'http://localhost:8080';
+import {
+  resolveWorkerEndpoint,
+  buildWorkerHeaders,
+  workerUnavailableResponse,
+  checkPersonalAccessPasscode,
+} from '@/lib/workerClient';
 
 export async function POST(
   request: Request,
-  { params }: { params: Promise<{ id: string }> },
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!checkPersonalAccessPasscode(request)) {
+    return Response.json({ error: 'Unauthorized access passcode.', code: 'UNAUTHORIZED' }, { status: 401 });
+  }
+
   const { id: clipId } = await params;
 
   let body: any = {};
   try {
     body = await request.json();
   } catch {
-    // Body is optional
+    // Optional body
   }
 
   const {
     resolutionTier = '1080p',
     targetFps = 60,
     subtitleThemeId = 'bold-creator',
+    captionStyle,
+    targetAspectRatio = '9:16',
   } = body;
+
+  const worker = resolveWorkerEndpoint();
+  if (!worker.url) return workerUnavailableResponse(worker.reason);
 
   try {
     const clip = await prisma.clip.findUnique({
@@ -30,28 +43,46 @@ export async function POST(
       include: { project: { include: { sourceVideo: true } } },
     });
 
+    if (!clip && !body.sourceFilePath) {
+      return Response.json(
+        { success: false, error: 'Clip not found or missing sourceFilePath.', code: 'NOT_FOUND' },
+        { status: 404 }
+      );
+    }
+
     const renderId = crypto.randomUUID();
     const downloadFilename = clip ? clip.detailedFilename : `clip_${clipId}_${resolutionTier}_60fps.mp4`;
 
-    // Forward render request to media worker
-    let workerRes: Response | null = null;
+    let workerRes: Response;
     try {
-      workerRes = await fetch(`${WORKER_URL}/api/jobs`, {
+      workerRes = await fetch(`${worker.url}/api/jobs`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildWorkerHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           clipId,
           renderId,
-          sourceFilePath: clip?.project?.sourceVideo?.storageKey,
+          sourceFilePath: body.sourceFilePath || clip?.project?.sourceVideo?.storageKey,
           qualityTier: resolutionTier,
+          targetAspectRatio,
           enable60Fps: targetFps === 60,
           subtitleThemeId: subtitleThemeId || clip?.subtitleThemeId,
+          captionStyle,
         }),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(15_000),
       });
     } catch {
-      // Worker offline fallback
+      return workerUnavailableResponse(worker.reason);
     }
+
+    if (!workerRes.ok) {
+      const workerErr = await workerRes.json().catch(() => ({}));
+      return Response.json(
+        { success: false, error: workerErr.error || 'Worker rejected clip export.', code: 'WORKER_ERROR' },
+        { status: workerRes.status }
+      );
+    }
+
+    const workerData = await workerRes.json().catch(() => ({}));
 
     if (clip) {
       await prisma.render.create({
@@ -73,26 +104,19 @@ export async function POST(
       {
         success: true,
         renderId,
+        jobId: workerData.jobId,
         clipId,
-        status: workerRes?.ok ? 'rendering' : 'queued',
+        status: workerData.status || 'queued',
         downloadUrl: `/api/downloads/${downloadFilename}`,
         message: 'Clip export successfully dispatched to cloud media worker.',
       },
-      { status: 202 },
+      { status: 202 }
     );
   } catch (err: any) {
     console.error(`[POST /api/clips/${clipId}/export] Error:`, err);
-    const renderId = crypto.randomUUID();
     return Response.json(
-      {
-        success: true,
-        renderId,
-        clipId,
-        status: 'queued',
-        downloadUrl: `/api/downloads/clip_${clipId}.mp4`,
-        message: 'Clip export dispatched to cloud worker.',
-      },
-      { status: 202 },
+      { success: false, error: err?.message || 'Internal error dispatching clip export.', code: 'INTERNAL_ERROR' },
+      { status: 500 }
     );
   }
 }

@@ -1,11 +1,25 @@
 import React from 'react';
 import { ShieldCheck, Cloud, Lock, CheckCircle2, Trash2 } from 'lucide-react';
 import type { Metadata } from 'next';
+import { APP_CONFIG } from '@/config/app';
 
 export const metadata: Metadata = {
-  title: 'Privacy Policy — PulseCut AI Cloud Processing',
+  title: 'Privacy Policy & Retention — PulseCut AI Cloud Processing',
   description:
-    'How PulseCut AI handles your video data: secure cloud processing, 24-hour file deletion, TLS encryption, and no data sharing.',
+    'How PulseCut AI handles uploaded videos: TLS transit encryption, isolated remote worker storage, configurable 24h–48h automatic cleanup, and full creator ownership.',
+  alternates: { canonical: `${APP_CONFIG.url}/privacy` },
+  openGraph: {
+    title: 'Privacy Policy & Retention — PulseCut AI Cloud Processing',
+    description: 'TLS encryption, isolated remote job directories, and configurable TTL cleanup.',
+    url: `${APP_CONFIG.url}/privacy`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Privacy Policy — PulseCut AI',
+    description: 'How PulseCut AI handles temporary video processing files and user ownership.',
+  },
 };
 
 export default function PrivacyPage() {

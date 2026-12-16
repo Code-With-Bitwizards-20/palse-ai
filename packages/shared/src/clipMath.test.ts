@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateClips, formatDuration } from './clipMath.js';
+import { calculateClips, calculateMultiDurationClips, formatDuration } from './clipMath.js';
 
 describe('clipMath - Primary Duration & Splitting Calculations', () => {
   it('CRITICAL TEST 1: 300s source with 30s clips produces exactly 10 complete clips', () => {
@@ -90,5 +90,25 @@ describe('clipMath - Primary Duration & Splitting Calculations', () => {
     assert.equal(formatDuration(30), '00:30');
     assert.equal(formatDuration(300), '05:00');
     assert.equal(formatDuration(3665), '01:01:05');
+  });
+
+  it('calculateMultiDurationClips produces 15s, 30s, 60s, and 90s batch cuts clamped cleanly', () => {
+    const cuts = calculateMultiDurationClips(120, [90, 15, 60, 30], 0);
+    assert.equal(cuts.length, 4);
+    assert.deepEqual(
+      cuts.map((c) => c.duration),
+      [15, 30, 60, 90]
+    );
+    assert.equal(cuts[0].startTime, 0);
+    assert.equal(cuts[3].endTime, 90);
+
+    // Clamping & deduplication when source is shorter (45s) and offset is 10s
+    const shortCuts = calculateMultiDurationClips(45, [15, 30, 60, 90], 10);
+    // Expected cuts: 10->25 (15s), 10->40 (30s), 10->45 (35s clamped from 60s; 90s deduplicates)
+    assert.equal(shortCuts.length, 3);
+    assert.deepEqual(
+      shortCuts.map((c) => c.endTime),
+      [25, 40, 45]
+    );
   });
 });

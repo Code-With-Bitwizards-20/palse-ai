@@ -22,7 +22,7 @@ export default function ContactPage() {
           Get in Touch with the Creator
         </h1>
         <p className="text-sm text-gray-400 max-w-2xl mx-auto">
-          Built by <strong className="text-white">Code With Bitwizards</strong>. Reach out for custom video pipelines, client-side WebAssembly tools, or enterprise custom presets.
+          Built by <strong className="text-white">Code With Bitwizards</strong>. Reach out for custom cloud video pipelines, Docker worker setups, or custom creator presets.
         </p>
       </div>
 

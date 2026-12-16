@@ -1,8 +1,18 @@
 import React from 'react';
+import type { Metadata } from 'next';
+import { APP_CONFIG } from '@/config/app';
 
-export const metadata = {
-  title: 'Terms of Service | PulseCut Local AI',
-  description: 'Terms and content rights agreement for using the PulseCut Local AI platform.',
+export const metadata: Metadata = {
+  title: 'Terms of Service | PulseCut AI',
+  description: 'Terms of service, content ownership permissions, and authorized media rules for PulseCut AI.',
+  alternates: { canonical: `${APP_CONFIG.url}/terms` },
+  openGraph: {
+    title: 'Terms of Service | PulseCut AI',
+    description: 'Authorized content requirements and creator rights on PulseCut AI.',
+    url: `${APP_CONFIG.url}/terms`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
 };
 
 export default function TermsPage() {
@@ -13,21 +23,20 @@ export default function TermsPage() {
       <p className="text-gray-400">Last updated: {year}</p>
 
       <section className="space-y-3">
-        <h2 className="text-base font-bold text-white">1. Content Rights & Permissions</h2>
+        <h2 className="text-base font-bold text-white">1. Content Rights &amp; Authorized Sources</h2>
         <p>
-          By uploading any video to ShortsEngine, you warrant that you either own the copyright to
-          the media or have obtained express authorization to edit, reformat, and process it. You
-          agree not to upload infringing, unlawful, or copyrighted commercial audio without proper
-          licensing.
+          By uploading or submitting a media URL to PulseCut AI, you warrant that you own the rights
+          to the video or hold express authorization to edit, reformat, and process it. Unauthorized
+          scraping or downloading from third-party streaming platforms is prohibited.
         </p>
       </section>
 
       <section className="space-y-3">
         <h2 className="text-base font-bold text-white">2. No Guaranteed Virality</h2>
         <p>
-          ShortsEngine provides tools for optimization, framing, and captioning. We explicitly do
-          not guarantee video views, impressions, follower growth, or viral ranking on any
-          third-party social media platform.
+          PulseCut AI provides remote video clipping, reframing, and subtitle tools. Engagement
+          scores are technical acoustic/pacing indicators and do not guarantee views or ranking on
+          any social platform.
         </p>
       </section>
     </div>

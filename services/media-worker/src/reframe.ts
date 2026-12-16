@@ -8,12 +8,39 @@ export interface ReframeParams {
   targetHeight: number;
   keyframes?: CropKeyframe[];
   defaultCenterX?: number; // 0 to 100%
+  defaultCenterY?: number; // 0 to 100%
 }
 
 export interface ReframeFilterResult {
   filterComplex: string;
   isComplexFilter: boolean;
   keyframes: CropKeyframe[];
+}
+
+const STRATEGY_ALIAS_MAP: Record<string, string> = {
+  'fit + blur': 'blurred-background',
+  'fit-blur': 'blurred-background',
+  'fit-entire-frame': 'blurred-background',
+  'blurred-background': 'blurred-background',
+  'ai smart': 'ai-smart-crop',
+  'ai-smart-crop': 'ai-smart-crop',
+  gameplay: 'gameplay-focus',
+  'gameplay-focus': 'gameplay-focus',
+  'face focus': 'speaker-focus',
+  'face-focus': 'speaker-focus',
+  'speaker focus': 'speaker-focus',
+  'speaker-focus': 'speaker-focus',
+  center: 'center-crop',
+  'center-crop': 'center-crop',
+  manual: 'manual-crop',
+  'manual-crop': 'manual-crop',
+  left: 'left',
+  right: 'right',
+};
+
+export function normalizeReframeStrategy(strategy: string): string {
+  const key = (strategy || 'ai-smart-crop').trim().toLowerCase();
+  return STRATEGY_ALIAS_MAP[key] || key;
 }
 
 /**
@@ -56,14 +83,16 @@ export function buildReframeFilter(params: ReframeParams): ReframeFilterResult {
     targetWidth,
     targetHeight,
     keyframes = [],
-    defaultCenterX = 50,
+    defaultCenterX,
+    defaultCenterY = 50,
   } = params;
 
+  const normalized = normalizeReframeStrategy(strategy);
   const targetRatio = targetWidth / targetHeight; // e.g. 1080/1920 = 0.5625
   const sourceRatio = sourceWidth / sourceHeight; // e.g. 1920/1080 = 1.777
 
   // Strategy 1: Blurred Background (fits entire frame with aesthetic frosted glass background)
-  if (strategy === 'blurred-background' || strategy === 'fit-entire-frame') {
+  if (normalized === 'blurred-background') {
     const filterComplex = [
       `split=2[bg_src][fg_src]`,
       `[bg_src]scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase,crop=${targetWidth}:${targetHeight},boxblur=25:5[bg]`,
@@ -78,10 +107,10 @@ export function buildReframeFilter(params: ReframeParams): ReframeFilterResult {
     };
   }
 
-  // If source is already vertical or close to target aspect ratio:
-  if (Math.abs(sourceRatio - targetRatio) < 0.05) {
+  // If source already matches target aspect ratio (within 3%):
+  if (Math.abs(sourceRatio - targetRatio) < 0.03) {
     return {
-      filterComplex: `scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase,crop=${targetWidth}:${targetHeight}`,
+      filterComplex: `scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=increase,crop=${targetWidth}:${targetHeight},setsar=1`,
       isComplexFilter: false,
       keyframes: [],
     };
@@ -92,55 +121,68 @@ export function buildReframeFilter(params: ReframeParams): ReframeFilterResult {
   let cropH: number;
 
   if (sourceRatio > targetRatio) {
-    // Source is wider than target (e.g. 16:9 to 9:16)
-    // Full height is retained, width is cropped to 9/16 of height
     cropH = sourceHeight;
     cropW = Math.round(sourceHeight * targetRatio);
   } else {
-    // Source is taller than target
     cropW = sourceWidth;
     cropH = Math.round(sourceWidth / targetRatio);
   }
 
-  // Ensure crop dimensions are even numbers (required by h264/yuv420p)
-  cropW = cropW % 2 === 0 ? cropW : cropW - 1;
-  cropH = cropH % 2 === 0 ? cropH : cropH - 1;
+  // Ensure crop dimensions are even numbers <= source bounds (required by h264/yuv420p)
+  cropW = Math.min(sourceWidth, cropW % 2 === 0 ? cropW : cropW - 1);
+  cropH = Math.min(sourceHeight, cropH % 2 === 0 ? cropH : cropH - 1);
+  cropW = Math.max(2, cropW);
+  cropH = Math.max(2, cropH);
 
   const maxOffsetX = Math.max(0, sourceWidth - cropW);
   const maxOffsetY = Math.max(0, sourceHeight - cropH);
 
-  // Strategy 2: AI Smart Crop / Speaker Focus / Manual Crop
+  let focalX = defaultCenterX ?? 50;
+  if (normalized === 'left') focalX = 20;
+  else if (normalized === 'right') focalX = 80;
+  else if (normalized === 'gameplay-focus' && defaultCenterX === undefined) {
+    // Gameplay: bias away from extreme edges toward central action crosshair
+    focalX = 50;
+  }
+
+  let focalY = defaultCenterY;
+  if (normalized === 'gameplay-focus' && defaultCenterY === 50) {
+    // Slight upper-middle focus keeps HUD/crosshair above bottom captions zone
+    focalY = 46;
+  }
+
   if (keyframes.length > 1) {
     const smoothed = smoothKeyframes(keyframes);
-    // Build dynamic expression or evaluate median smoothed anchor
     const avgX = smoothed.reduce((acc, k) => acc + k.centerXPercent, 0) / smoothed.length;
-    const clampedCenterFraction = Math.max(0, Math.min(100, avgX)) / 100;
-    const targetOffsetX = Math.round(clampedCenterFraction * sourceWidth - cropW / 2);
-    const clampedOffsetX = Math.max(0, Math.min(maxOffsetX, targetOffsetX));
+    const avgY = smoothed.reduce((acc, k) => acc + k.centerYPercent, 0) / smoothed.length;
+    focalX = avgX;
+    focalY = avgY;
 
-    const filter = `crop=${cropW}:${cropH}:${clampedOffsetX}:0,scale=${targetWidth}:${targetHeight}`;
+    const targetOffsetX = Math.round((Math.max(0, Math.min(100, focalX)) / 100) * sourceWidth - cropW / 2);
+    const targetOffsetY = Math.round((Math.max(0, Math.min(100, focalY)) / 100) * sourceHeight - cropH / 2);
+    const clampedOffsetX = Math.max(0, Math.min(maxOffsetX, targetOffsetX));
+    const clampedOffsetY = Math.max(0, Math.min(maxOffsetY, targetOffsetY));
+
     return {
-      filterComplex: filter,
+      filterComplex: `crop=${cropW}:${cropH}:${clampedOffsetX}:${clampedOffsetY},scale=${targetWidth}:${targetHeight},setsar=1`,
       isComplexFilter: false,
       keyframes: smoothed,
     };
   }
 
-  // Center crop or manual focal position
-  const centerFraction = Math.max(0, Math.min(100, defaultCenterX)) / 100;
-  const targetOffsetX = Math.round(centerFraction * sourceWidth - cropW / 2);
+  const targetOffsetX = Math.round((Math.max(0, Math.min(100, focalX)) / 100) * sourceWidth - cropW / 2);
+  const targetOffsetY = Math.round((Math.max(0, Math.min(100, focalY)) / 100) * sourceHeight - cropH / 2);
   const clampedOffsetX = Math.max(0, Math.min(maxOffsetX, targetOffsetX));
-
-  const filter = `crop=${cropW}:${cropH}:${clampedOffsetX}:0,scale=${targetWidth}:${targetHeight}`;
+  const clampedOffsetY = Math.max(0, Math.min(maxOffsetY, targetOffsetY));
 
   return {
-    filterComplex: filter,
+    filterComplex: `crop=${cropW}:${cropH}:${clampedOffsetX}:${clampedOffsetY},scale=${targetWidth}:${targetHeight},setsar=1`,
     isComplexFilter: false,
     keyframes: [
       {
         timestamp: 0,
-        centerXPercent: defaultCenterX,
-        centerYPercent: 50,
+        centerXPercent: focalX,
+        centerYPercent: focalY,
         scale: 1.0,
       },
     ],

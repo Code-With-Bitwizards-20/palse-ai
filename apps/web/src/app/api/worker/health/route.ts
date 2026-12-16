@@ -1,13 +1,27 @@
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const WORKER_URL = process.env.MEDIA_WORKER_URL ?? 'http://localhost:8080';
+import { resolveWorkerEndpoint, buildWorkerHeaders } from '@/lib/workerClient';
 
 export async function GET() {
+  const worker = resolveWorkerEndpoint();
+  if (!worker.url) {
+    return Response.json(
+      {
+        status: 'unconfigured',
+        workerReachable: false,
+        configured: false,
+        message: worker.reason,
+      },
+      { status: 503 }
+    );
+  }
+
   try {
-    const res = await fetch(`${WORKER_URL}/health`, {
+    const res = await fetch(`${worker.url}/health`, {
       method: 'GET',
-      signal: AbortSignal.timeout(3000),
+      headers: buildWorkerHeaders(),
+      signal: AbortSignal.timeout(4000),
     });
 
     if (!res.ok) {
@@ -15,11 +29,11 @@ export async function GET() {
         {
           status: 'degraded',
           workerReachable: false,
-          workerUrl: WORKER_URL,
+          configured: true,
           statusCode: res.status,
           message: 'Worker returned a non-200 status code.',
         },
-        { status: 502 },
+        { status: 502 }
       );
     }
 
@@ -28,21 +42,21 @@ export async function GET() {
       {
         status: 'healthy',
         workerReachable: true,
-        workerUrl: WORKER_URL,
+        configured: true,
         ...data,
       },
-      { status: 200 },
+      { status: 200 }
     );
   } catch (err: any) {
     return Response.json(
       {
         status: 'offline',
         workerReachable: false,
-        workerUrl: WORKER_URL,
+        configured: true,
         message: 'Media worker service is not currently reachable.',
         detail: err.message,
       },
-      { status: 503 },
+      { status: 503 }
     );
   }
 }

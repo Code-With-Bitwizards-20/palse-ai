@@ -3,10 +3,26 @@ import Link from 'next/link';
 import { PLATFORM_PRESETS } from '@shorts/platform-presets';
 import { Video, ArrowRight, CheckCircle2, Shield } from 'lucide-react';
 
+import { APP_CONFIG } from '@/config/app';
+
 export const metadata = {
-  title: 'Social Platform Presets & Safe Zones | ShortsEngine',
+  title: 'Social Platform Presets & Safe Zones | PulseCut AI',
   description:
-    'Dedicated safe zone guidelines and rendering specifications for YouTube Shorts, TikTok, Instagram Reels, Facebook Reels, X, and Threads.',
+    'Platform safe-zone guides and aspect-ratio specs for YouTube Shorts, TikTok, Instagram Reels, Facebook Reels, X, and Threads in PulseCut AI.',
+  alternates: { canonical: `${APP_CONFIG.url}/platforms` },
+  openGraph: {
+    title: 'Social Platform Presets & Safe Zones | PulseCut AI',
+    description:
+      'Calibrated aspect ratios and UI safe margins for major short-form video platforms.',
+    url: `${APP_CONFIG.url}/platforms`,
+    siteName: 'PulseCut AI',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Social Platform Presets & Safe Zones | PulseCut AI',
+    description: 'Platform safe zone specs for Shorts, TikTok, Reels, and X.',
+  },
 };
 
 export default function PlatformsIndexPage() {

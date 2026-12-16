@@ -176,3 +176,54 @@ export function formatDuration(seconds: number): string {
   }
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
+
+export interface MultiDurationClipBoundary {
+  index: number;
+  targetDuration: number;
+  startTime: number;
+  endTime: number;
+  duration: number;
+  label: string;
+}
+
+/**
+ * Mani Clips-style multi-duration generator: creates short clips for each selected
+ * duration (e.g. 15s, 30s, 60s, 90s) starting from `startOffsetSeconds` (default 0),
+ * clamped safely to `sourceDuration`. Deduplicates identical clamped windows.
+ */
+export function calculateMultiDurationClips(
+  sourceDuration: number,
+  durations: number[],
+  startOffsetSeconds: number = 0
+): MultiDurationClipBoundary[] {
+  if (sourceDuration <= 0 || !durations.length) return [];
+
+  const safeOffset = Math.max(0, Math.min(sourceDuration - 1, startOffsetSeconds));
+  const uniqueSorted = [...new Set(durations.filter((d) => Number.isFinite(d) && d > 0))].sort(
+    (a, b) => a - b
+  );
+
+  const results: MultiDurationClipBoundary[] = [];
+  const seenEnds = new Set<string>();
+
+  for (const targetDur of uniqueSorted) {
+    const end = Math.round(Math.min(sourceDuration, safeOffset + targetDur) * 1000) / 1000;
+    const actualDuration = Math.round((end - safeOffset) * 1000) / 1000;
+    if (actualDuration < 1) continue;
+
+    const key = `${safeOffset.toFixed(2)}-${end.toFixed(2)}`;
+    if (seenEnds.has(key)) continue;
+    seenEnds.add(key);
+
+    results.push({
+      index: results.length + 1,
+      targetDuration: targetDur,
+      startTime: Math.round(safeOffset * 1000) / 1000,
+      endTime: end,
+      duration: actualDuration,
+      label: `${Math.round(targetDur)}s Cut`,
+    });
+  }
+
+  return results;
+}
