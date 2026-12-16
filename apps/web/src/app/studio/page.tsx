@@ -54,6 +54,7 @@ import {
 } from '@/lib/localAI';
 import { type SubtitleCue, exportToSrt, exportToVtt } from '@/lib/subtitles';
 import { DualSourceDropzone } from '@/features/ingestion/components/DualSourceDropzone';
+import { extractYouTubeVideoId } from '@/features/ingestion/services/url-validator';
 import type { GamingProfile } from '@/lib/gamingClipper';
 import type { CandidateClip } from '@/lib/highlightDetector';
 import { PhoneFramePreview } from '@/components/PhoneFramePreview';
@@ -274,6 +275,20 @@ export default function StudioPage() {
   useEffect(() => {
     checkWorkerHealth();
   }, [checkWorkerHealth]);
+
+  // Honor ?youtubeId=... or ?video=... deep-links directly in Official Timestamp Studio
+  // without calling /api/upload/url or touching the media worker.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const paramId = params.get('youtubeId') || params.get('video');
+    if (paramId && /^[a-zA-Z0-9_-]{11}$/.test(paramId.trim())) {
+      const id = paramId.trim();
+      setYoutubePreviewId(id);
+      setYoutubeMetadata({ url: `https://www.youtube.com/watch?v=${id}` });
+      setSourceTab('url');
+    }
+  }, []);
 
   // Revoke object URL on unmount/change
   useEffect(() => {
@@ -568,13 +583,29 @@ export default function StudioPage() {
     }
   }, [pendingEdlClips]);
 
-  // ─── URL Import Handler (YouTube 422 Mapping + Direct URL Validation) ─────
+  // ─── URL Import Handler (Bypass API for YouTube; validate-200 for Direct URL) ──
   const handleUrlImport = useCallback(async (overrideUrl?: string) => {
     const trimmed = (overrideUrl ?? urlImportValue).trim();
     if (!trimmed) return;
     if (overrideUrl) setUrlImportValue(trimmed);
     setWorkerError(null);
     setSourceNotice(null);
+
+    // Client-side YouTube detection: open Official Timestamp Studio directly with zero 422
+    // and zero dependency on the media worker.
+    const ytId = extractYouTubeVideoId(trimmed);
+    if (ytId) {
+      setYoutubePreviewId(ytId);
+      setYoutubeMetadata({ url: trimmed });
+      setSourceTab('url');
+      if (typeof window !== 'undefined') {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('youtubeId', ytId);
+        window.history.replaceState({}, '', nextUrl.toString());
+      }
+      return;
+    }
+
     setIsUploading(true);
 
     try {
@@ -586,13 +617,20 @@ export default function StudioPage() {
 
       const data = await res.json().catch(() => ({}));
 
-      if (!res.ok) {
-        if (res.status === 422 && (data.code === 'YOUTUBE_DIRECT_STREAM_RESTRICTED' || data.provider === 'youtube')) {
+      // mode: 'validate' returns HTTP 200 with allowed: false for restricted/invalid URLs
+      if (data.allowed === false) {
+        if (data.code === 'YOUTUBE_DIRECT_STREAM_RESTRICTED' || data.provider === 'youtube') {
+          if (data.videoId) {
+            setYoutubePreviewId(data.videoId);
+            setYoutubeMetadata({ title: data.title, author: data.author, url: trimmed });
+            setSourceTab('url');
+            return;
+          }
           setSourceNotice({
             type: 'youtube',
             title: 'YouTube link import uses Official Timestamp Studio',
             message:
-              'PulseCut AI respects YouTube Terms of Service and does not scrape or rip arbitrary streams. You can preview the official YouTube embed and save timestamp markers now, or upload your own downloaded MP4 for remote rendering.',
+              'YouTube URLs can be used for timestamp previews only; download your original MP4 from YouTube Studio and click Upload Original File to process on the cloud worker.',
             guidance: data.guidance,
             code: data.code,
             videoId: data.videoId,
@@ -605,19 +643,7 @@ export default function StudioPage() {
           return;
         }
 
-        if (res.status === 422) {
-          setSourceNotice({
-            type: data.provider || 'unsupported',
-            title: `${data.provider ? data.provider.toUpperCase() : 'Source'} stream restricted`,
-            message: data.message || 'Direct downloading is restricted for this URL.',
-            guidance: data.guidance,
-            code: data.code,
-            url: trimmed,
-          });
-          return;
-        }
-
-        if (res.status === 400) {
+        if (data.code === 'SSRF_BLOCKED' || data.code === 'INVALID_URL') {
           setSourceNotice({
             type: 'error',
             title: 'Invalid or blocked video URL',
@@ -627,16 +653,18 @@ export default function StudioPage() {
           return;
         }
 
-        if (res.status === 415) {
-          setSourceNotice({
-            type: 'unsupported',
-            title: 'Unsupported media format',
-            message: data.message || 'Only direct MP4, WebM, MOV, or MKV URLs can be imported.',
-            url: trimmed,
-          });
-          return;
-        }
+        setSourceNotice({
+          type: data.provider || 'unsupported',
+          title: `${data.provider ? String(data.provider).toUpperCase() : 'Source'} URL cannot be imported`,
+          message: data.message || 'Direct downloading is restricted or unsupported for this URL.',
+          guidance: data.guidance,
+          code: data.code,
+          url: trimmed,
+        });
+        return;
+      }
 
+      if (!res.ok) {
         if (res.status === 503) {
           setWorkerHealth({
             checked: true,

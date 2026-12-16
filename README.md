@@ -125,9 +125,10 @@ cd palse-ai
 # 2. Install dependencies
 npm install
 
-# 3. Copy and configure environment
+# 3. Copy and configure environment (Next.js reads apps/web/.env.local in monorepos!)
 cp .env.example .env
-# Edit .env — set MEDIA_WORKER_URL=http://localhost:8080 and a strong WORKER_SECRET
+cp .env.example apps/web/.env.local
+# Edit both — set MEDIA_WORKER_URL=http://localhost:8080 and the SAME strong 32-char WORKER_SECRET
 
 # 4. Build packages + worker and start both Next.js (:3000) & Media Worker (:8080)
 npm run dev:all

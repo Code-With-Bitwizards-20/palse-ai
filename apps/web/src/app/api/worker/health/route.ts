@@ -1,7 +1,11 @@
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-import { resolveWorkerEndpoint, buildWorkerHeaders } from '@/lib/workerClient';
+import {
+  resolveWorkerEndpoint,
+  buildWorkerHeaders,
+  isWorkerSecretConfigured,
+} from '@/lib/workerClient';
 
 export async function GET() {
   const worker = resolveWorkerEndpoint();
@@ -14,6 +18,20 @@ export async function GET() {
         workerReachable: false,
         configured: false,
         message: worker.reason || 'Set MEDIA_WORKER_URL to your deployed media worker endpoint.',
+      },
+      { status: 503 }
+    );
+  }
+
+  if ((process.env.VERCEL === '1' || process.env.NETLIFY === 'true') && !isWorkerSecretConfigured()) {
+    return Response.json(
+      {
+        error: 'WORKER_SECRET not configured',
+        code: 'WORKER_UNCONFIGURED',
+        status: 'unconfigured',
+        workerReachable: false,
+        configured: false,
+        message: 'Set a strong shared WORKER_SECRET in Vercel/Netlify and on the media worker.',
       },
       { status: 503 }
     );

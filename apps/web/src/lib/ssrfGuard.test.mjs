@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSsrf, safeFetchHead } from './ssrfGuard.ts';
+import { checkSsrf, checkSsrfWithDns, safeFetchHead } from './ssrfGuard.ts';
+import { extractYouTubeVideoId } from '../features/ingestion/services/url-validator.ts';
+
+const PUBLIC_DNS = async () => [{ address: '93.184.216.34' }];
 
 describe('SSRF Guard — URL & Redirect Validation', () => {
   it('allows public HTTPS video URLs', () => {
@@ -56,6 +59,7 @@ describe('SSRF Guard — URL & Redirect Validation', () => {
 
     const result = await safeFetchHead('https://public.example.com/redirect.mp4', {
       fetchImpl: mockFetch,
+      dnsLookupImpl: PUBLIC_DNS,
     });
     assert.equal(result.ssrfBlocked, true);
     assert.equal(result.response, undefined);
@@ -82,6 +86,7 @@ describe('SSRF Guard — URL & Redirect Validation', () => {
 
     const result = await safeFetchHead('https://public.example.com/redirect.mp4', {
       fetchImpl: mockFetch,
+      dnsLookupImpl: PUBLIC_DNS,
     });
     assert.equal(result.ssrfBlocked, undefined);
     assert.equal(result.finalUrl, 'https://cdn.example.com/final.mp4');
@@ -103,8 +108,25 @@ describe('SSRF Guard — URL & Redirect Validation', () => {
     const result = await safeFetchHead('https://cdn.example.com/start.mp4', {
       maxRedirects: 3,
       fetchImpl: mockFetch,
+      dnsLookupImpl: PUBLIC_DNS,
     });
     assert.equal(result.response, undefined);
     assert.match(result.error || '', /Too many redirects/i);
+  });
+
+  it('blocks hostnames whose DNS resolves to private or loopback IPs', async () => {
+    const privateDns = async () => [{ address: '127.0.0.1' }];
+    const cgnatDns = async () => [{ address: '10.20.30.40' }];
+    assert.equal((await checkSsrfWithDns('https://evil.example.com/v.mp4', privateDns)).allowed, false);
+    assert.equal((await checkSsrfWithDns('https://rebind.example.com/v.mp4', cgnatDns)).allowed, false);
+    assert.equal((await checkSsrfWithDns('https://public.example.com/v.mp4', PUBLIC_DNS)).allowed, true);
+  });
+
+  it('extracts 11-char YouTube IDs for direct client-side Timestamp Studio routing', () => {
+    assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+    assert.equal(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?t=42'), 'dQw4w9WgXcQ');
+    assert.equal(extractYouTubeVideoId('https://youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+    assert.equal(extractYouTubeVideoId('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+    assert.equal(extractYouTubeVideoId('https://cdn.example.com/video.mp4'), null);
   });
 });

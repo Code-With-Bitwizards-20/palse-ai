@@ -20,6 +20,19 @@ export interface UrlValidationResult {
 
 const DIRECT_MEDIA_EXTENSIONS = /\.(mp4|webm|mov|m4v|ogg|ogv|mkv)($|\?)/i;
 
+const YOUTUBE_ID_REGEX =
+  /(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtube-nocookie\.com\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/;
+
+/**
+ * Extract the 11-character YouTube video ID from any supported YouTube URL.
+ * Used client-side to open the official embedded Timestamp Studio directly
+ * without making an unnecessary /api/upload/url request.
+ */
+export function extractYouTubeVideoId(input: string): string | null {
+  const match = input.trim().match(YOUTUBE_ID_REGEX);
+  return match ? match[1] : null;
+}
+
 /**
  * Validates a user-supplied URL and detects the source platform.
  * Enforces HTTPS, rejects dangerous schemes (javascript:, file:, data:).

@@ -93,13 +93,82 @@ export interface SafeFetchHeadResult {
   error?: string;
 }
 
+export type DnsLookupFn = (
+  hostname: string
+) => Promise<Array<{ address: string }>>;
+
+/**
+ * Check whether an IP literal (IPv4 or IPv6) falls inside private, loopback,
+ * CGNAT, link-local, metadata, or reserved address ranges.
+ */
+export function isPrivateIpLiteral(ip: string): boolean {
+  const bare = ip.toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+  for (const pattern of PRIVATE_IP_PATTERNS) {
+    if (pattern.test(bare)) return true;
+  }
+  return false;
+}
+
+/**
+ * Server-side SSRF check combining static URL/hostname checks with DNS resolution
+ * so hostnames that resolve to private/loopback/metadata IPs are rejected before fetch.
+ */
+export async function checkSsrfWithDns(
+  rawUrl: string,
+  dnsLookupImpl?: DnsLookupFn
+): Promise<SsrfCheckResult> {
+  const staticCheck = checkSsrf(rawUrl);
+  if (!staticCheck.allowed) return staticCheck;
+
+  const parsed = new URL(rawUrl);
+  const bare = parsed.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+
+  // If hostname is already an IP literal, static patterns already checked it
+  const netMod = await import('node:net');
+  if (netMod.isIP(bare)) {
+    return isPrivateIpLiteral(bare)
+      ? { allowed: false, reason: 'URL resolves to a private or reserved address.' }
+      : { allowed: true };
+  }
+
+  let lookupFn = dnsLookupImpl;
+  if (!lookupFn) {
+    const dnsMod = await import('node:dns/promises');
+    lookupFn = (host: string) => dnsMod.lookup(host, { all: true });
+  }
+
+  let records: Array<{ address: string }>;
+  try {
+    records = await lookupFn(bare);
+  } catch {
+    return { allowed: false, reason: 'Could not resolve hostname for security verification.' };
+  }
+
+  if (!records || records.length === 0) {
+    return { allowed: false, reason: 'Hostname resolved to no IP addresses.' };
+  }
+
+  for (const rec of records) {
+    if (isPrivateIpLiteral(rec.address)) {
+      return { allowed: false, reason: 'URL resolves to a private or reserved address.' };
+    }
+  }
+
+  return { allowed: true };
+}
+
 /**
  * Perform a HEAD request (with optional Range GET fallback on 405) using
- * manual redirect handling so every redirect hop is checked against checkSsrf().
+ * manual redirect handling so every redirect hop is checked against checkSsrfWithDns().
  */
 export async function safeFetchHead(
   initialUrl: string,
-  options?: { timeoutMs?: number; maxRedirects?: number; fetchImpl?: typeof fetch }
+  options?: {
+    timeoutMs?: number;
+    maxRedirects?: number;
+    fetchImpl?: typeof fetch;
+    dnsLookupImpl?: DnsLookupFn;
+  }
 ): Promise<SafeFetchHeadResult> {
   const timeoutMs = options?.timeoutMs ?? 15_000;
   const maxRedirects = options?.maxRedirects ?? 4;
@@ -108,7 +177,7 @@ export async function safeFetchHead(
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const check = checkSsrf(currentUrl);
+    const check = await checkSsrfWithDns(currentUrl, options?.dnsLookupImpl);
     if (!check.allowed) {
       return {
         finalUrl: currentUrl,

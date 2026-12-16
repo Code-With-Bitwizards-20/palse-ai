@@ -38,7 +38,7 @@ export function resolveWorkerEndpoint(): WorkerEndpointConfig {
   if (!warnedDefaultUrl) {
     warnedDefaultUrl = true;
     console.warn(
-      `[workerClient] MEDIA_WORKER_URL is unset; defaulting to ${DEFAULT_LOCAL_WORKER} for local development.`
+      `[workerClient] MEDIA_WORKER_URL is unset; defaulting to ${DEFAULT_LOCAL_WORKER} for local development (set it in apps/web/.env.local).`
     );
   }
 

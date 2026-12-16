@@ -11,6 +11,51 @@ import {
   checkPersonalAccessPasscode,
 } from '@/lib/workerClient';
 
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const url = (searchParams.get('url') || '').trim();
+  const mode = (searchParams.get('mode') || 'validate').trim();
+
+  if (mode !== 'validate') {
+    return Response.json(
+      { success: false, error: 'GET only supports mode=validate. Use POST for mode=enqueue.', code: 'BAD_REQUEST' },
+      { status: 400 }
+    );
+  }
+  if (!url) {
+    return Response.json(
+      { success: false, error: 'Missing query parameter: url', code: 'BAD_REQUEST' },
+      { status: 400 }
+    );
+  }
+
+  const validation = await resolveAndValidateSource(url, 'validate');
+  return Response.json(
+    {
+      success: validation.allowed,
+      allowed: validation.allowed,
+      valid: validation.valid,
+      validatedOnly: true,
+      provider: validation.provider,
+      code: validation.code,
+      urlSource: validation.allowed ? validation.url : undefined,
+      originalName: validation.allowed
+        ? new URL(validation.url).pathname.split('/').pop() || 'remote-video.mp4'
+        : undefined,
+      sizeBytes: validation.sizeBytes ?? undefined,
+      contentType: validation.contentType,
+      message: validation.message,
+      guidance: validation.guidance,
+      videoId: validation.videoId,
+      title: validation.title,
+      author: validation.author,
+      thumbnailUrl: validation.thumbnailUrl,
+      directUploadRecommended: validation.directUploadRecommended ?? false,
+    },
+    { status: 200 }
+  );
+}
+
 export async function POST(request: Request) {
   if (!checkPersonalAccessPasscode(request)) {
     return Response.json({ success: false, error: 'Unauthorized access passcode.', code: 'UNAUTHORIZED' }, { status: 401 });
@@ -66,10 +111,34 @@ export async function POST(request: Request) {
   const validation = await resolveAndValidateSource(url.trim(), mode);
 
   if (!validation.allowed) {
+    // In validate mode, return HTTP 200 with allowed: false so clients can branch
+    // cleanly into the official YouTube Timestamp Studio without a console 422 error.
+    if (mode === 'validate') {
+      return Response.json(
+        {
+          success: false,
+          allowed: false,
+          valid: validation.valid,
+          validatedOnly: true,
+          provider: validation.provider,
+          code: validation.code,
+          message: validation.message,
+          guidance: validation.guidance,
+          videoId: validation.videoId,
+          title: validation.title,
+          author: validation.author,
+          thumbnailUrl: validation.thumbnailUrl,
+          directUploadRecommended: validation.directUploadRecommended ?? false,
+        },
+        { status: 200 }
+      );
+    }
+
     const statusCode = validation.code === 'SSRF_BLOCKED' || validation.code === 'INVALID_URL' ? 400 : 422;
     return Response.json(
       {
         success: false,
+        allowed: false,
         valid: validation.valid,
         provider: validation.provider,
         code: validation.code,
