@@ -1,4 +1,4 @@
-import { checkSsrf } from './ssrfGuard';
+import { checkSsrf, safeFetchHead } from './ssrfGuard';
 
 export interface SourceValidationResult {
   valid: boolean;
@@ -68,9 +68,9 @@ export class YouTubeSourceAdapter implements SourceAdapter {
       author,
       thumbnailUrl: videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : undefined,
       message:
-        'Direct stream downloading from YouTube is restricted by platform Terms of Service. PulseCut AI respects platform policies and creator intellectual property.',
+        'Pasted YouTube links can only be previewed with timestamp markers — they cannot be directly downloaded or clipped. PulseCut AI respects YouTube Terms of Service and does not use yt-dlp or stream scraping.',
       guidance:
-        'To process YouTube content you own or have permission to edit, please download the original file via YouTube Studio (studio.youtube.com > Content > Options > Download) and use PulseCut Cloud Direct Upload.',
+        'Use the Official YouTube Timestamp Studio to mark your clips, then download your own original MP4 from YouTube Studio (studio.youtube.com > Content > Options > Download) and upload it for remote rendering.',
       directUploadRecommended: true,
     };
   }
@@ -178,37 +178,34 @@ export class DirectMediaUrlAdapter implements SourceAdapter {
   }
 
   async validate(url: string): Promise<SourceValidationResult> {
-    // 1. SSRF check
-    const ssrf = checkSsrf(url);
-    if (!ssrf.allowed) {
+    // 1. SSRF check + manual redirect-validated HEAD request (15s timeout)
+    const headCheck = await safeFetchHead(url, { timeoutMs: 15_000, maxRedirects: 4 });
+    if (headCheck.ssrfBlocked) {
       return {
         valid: false,
         provider: 'direct',
         allowed: false,
         code: 'SSRF_BLOCKED',
         url,
-        message: ssrf.reason ?? 'URL blocked by security guard (SSRF protection).',
+        message: headCheck.error ?? 'URL blocked by security guard (SSRF protection).',
       };
     }
 
-    // 2. HEAD request
-    let headRes: Response;
-    try {
-      headRes = await fetch(url, {
-        method: 'HEAD',
-        signal: AbortSignal.timeout(10_000),
-        redirect: 'follow',
-      });
-    } catch {
+    if (!headCheck.response) {
       return {
         valid: false,
         provider: 'direct',
         allowed: false,
         code: 'UNREACHABLE_URL',
         url,
-        message: 'Could not connect to the remote media URL. Please ensure it is publicly accessible.',
+        message:
+          headCheck.error ??
+          'Could not connect to the remote media URL. Please ensure it is publicly accessible.',
       };
     }
+
+    const headRes = headCheck.response;
+    const finalUrl = headCheck.finalUrl;
 
     if (!headRes.ok) {
       return {
@@ -216,7 +213,7 @@ export class DirectMediaUrlAdapter implements SourceAdapter {
         provider: 'direct',
         allowed: false,
         code: 'HTTP_ERROR',
-        url,
+        url: finalUrl,
         message: `Remote URL returned HTTP ${headRes.status} (${headRes.statusText}).`,
       };
     }
@@ -224,8 +221,9 @@ export class DirectMediaUrlAdapter implements SourceAdapter {
     const contentType = (headRes.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     const isVideo =
       contentType.startsWith('video/') ||
-      contentType === 'application/octet-stream' ||
-      /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(new URL(url).pathname);
+      (contentType === 'application/octet-stream' &&
+        /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(new URL(finalUrl).pathname)) ||
+      (!contentType && /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(new URL(finalUrl).pathname));
 
     if (!isVideo) {
       return {
@@ -233,9 +231,9 @@ export class DirectMediaUrlAdapter implements SourceAdapter {
         provider: 'direct',
         allowed: false,
         code: 'NOT_A_VIDEO',
-        url,
+        url: finalUrl,
         contentType,
-        message: `Content-Type "${contentType}" is not a recognized video format.`,
+        message: `Content-Type "${contentType || 'unknown'}" is not a recognized video format.`,
       };
     }
 
@@ -248,7 +246,7 @@ export class DirectMediaUrlAdapter implements SourceAdapter {
         provider: 'direct',
         allowed: false,
         code: 'FILE_TOO_LARGE',
-        url,
+        url: finalUrl,
         sizeBytes,
         message: `Remote video exceeds the 500 MB size limit (${(sizeBytes / (1024 * 1024)).toFixed(1)} MB).`,
       };
@@ -258,7 +256,7 @@ export class DirectMediaUrlAdapter implements SourceAdapter {
       valid: true,
       provider: 'direct',
       allowed: true,
-      url,
+      url: finalUrl,
       contentType,
       sizeBytes,
       message: 'Direct media URL is verified and ready for cloud processing.',
@@ -276,7 +274,10 @@ const adapters: SourceAdapter[] = [
   new DirectMediaUrlAdapter(),
 ];
 
-export async function resolveAndValidateSource(url: string): Promise<SourceValidationResult> {
+export async function resolveAndValidateSource(
+  url: string,
+  _mode: 'validate' | 'enqueue' = 'validate'
+): Promise<SourceValidationResult> {
   if (!url || typeof url !== 'string') {
     return {
       valid: false,

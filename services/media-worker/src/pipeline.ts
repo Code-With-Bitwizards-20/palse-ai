@@ -180,6 +180,7 @@ export async function runMediaPipeline(options: PipelineOptions): Promise<Pipeli
   checkAborted();
   emitProgress('EXTRACTING_AUDIO', 'Extracting 16kHz audio master', 15);
   const audioExtractPath = path.join(outputDirectory, `${jobId}_master_audio.wav`);
+  try {
   if (!subtitlesOverride || subtitlesOverride.length === 0) {
     try {
       await runFfmpeg(
@@ -547,11 +548,6 @@ export async function runMediaPipeline(options: PipelineOptions): Promise<Pipeli
     });
   }
 
-  // Cleanup extracted temp master audio WAV now that clips are finished
-  try {
-    if (fs.existsSync(audioExtractPath)) fs.unlinkSync(audioExtractPath);
-  } catch { /* ignore */ }
-
   emitProgress('PREPARING_DOWNLOADS', 'Packaging all Shorts and metadata', 98, totalClips, totalClips, 100, transcriptionEngine);
   emitProgress('COMPLETED', 'Processing complete!', 100, totalClips, totalClips, 100, transcriptionEngine);
 
@@ -562,4 +558,10 @@ export async function runMediaPipeline(options: PipelineOptions): Promise<Pipeli
     transcriptionEngine,
     transcriptSegments,
   };
+  } finally {
+    // Cleanup extracted temp master audio WAV on completion, failure, or cancellation
+    try {
+      if (fs.existsSync(audioExtractPath)) fs.unlinkSync(audioExtractPath);
+    } catch { /* ignore */ }
+  }
 }

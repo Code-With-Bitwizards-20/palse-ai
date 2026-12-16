@@ -5,35 +5,57 @@
 
 export interface WorkerEndpointConfig {
   url: string | null;
+  isDefault?: boolean;
   reason?: string;
 }
 
 const DEFAULT_LOCAL_WORKER = 'http://localhost:8080';
+const PLACEHOLDER_SECRET = 'change-this-to-a-random-32-char-secret';
+
+let warnedDefaultUrl = false;
+let warnedMissingSecret = false;
+
+export function isWorkerSecretConfigured(): boolean {
+  const secret = (process.env.WORKER_SECRET || '').trim();
+  return Boolean(secret && secret !== PLACEHOLDER_SECRET);
+}
 
 export function resolveWorkerEndpoint(): WorkerEndpointConfig {
   const configured = (process.env.MEDIA_WORKER_URL || '').trim().replace(/\/+$/, '');
   if (configured) {
-    return { url: configured };
+    return { url: configured, isDefault: false };
   }
 
-  // On cloud hosting (e.g. Vercel), silently falling back to localhost:8080 is invalid.
+  // On cloud hosting (e.g. Vercel/Netlify), silently falling back to localhost:8080 is invalid.
   if (process.env.VERCEL === '1' || process.env.NETLIFY === 'true') {
     return {
       url: null,
       reason:
-        'MEDIA_WORKER_URL is not configured in cloud environment variables. Deploy services/media-worker and set MEDIA_WORKER_URL.',
+        'MEDIA_WORKER_URL not configured in cloud environment variables. Deploy Dockerfile.worker and set MEDIA_WORKER_URL.',
     };
   }
 
-  return { url: DEFAULT_LOCAL_WORKER };
+  if (!warnedDefaultUrl) {
+    warnedDefaultUrl = true;
+    console.warn(
+      `[workerClient] MEDIA_WORKER_URL is unset; defaulting to ${DEFAULT_LOCAL_WORKER} for local development.`
+    );
+  }
+
+  return { url: DEFAULT_LOCAL_WORKER, isDefault: true };
 }
 
 export function buildWorkerHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...(extra || {}) };
   const secret = (process.env.WORKER_SECRET || '').trim();
-  if (secret && secret !== 'change-this-to-a-random-32-char-secret') {
+  if (secret && secret !== PLACEHOLDER_SECRET) {
     headers['Authorization'] = `Bearer ${secret}`;
     headers['X-Worker-Secret'] = secret;
+  } else if (!warnedMissingSecret) {
+    warnedMissingSecret = true;
+    console.warn(
+      '[workerClient] WORKER_SECRET is unset or still uses the example placeholder. Configure a strong shared secret on both Next.js and media-worker.'
+    );
   }
   return headers;
 }
@@ -42,7 +64,8 @@ export function workerUnavailableResponse(reason?: string) {
   return Response.json(
     {
       success: false,
-      error: reason || 'Remote media worker is currently unavailable.',
+      error: 'WORKER_UNAVAILABLE',
+      message: reason || 'Remote media worker is currently unavailable.',
       code: 'WORKER_UNAVAILABLE',
     },
     { status: 503 }

@@ -10,7 +10,8 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspace=apps/web",
-    "dev:all": "concurrently \"npm run dev --workspace=apps/web\" \"npm run worker --workspace=services/media-worker\"",
+    "build:worker": "npm run build --workspace=@shorts/platform-presets && npm run build --workspace=@shorts/video-config && npm run build --workspace=@shorts/shared && npm run build --workspace=@shorts/media-worker",
+    "dev:all": "npm run build:worker && concurrently \"npm run dev --workspace=apps/web\" \"npm run worker --workspace=services/media-worker\"",
     "build": "npm run build --workspaces",
     "test": "npm run test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present"

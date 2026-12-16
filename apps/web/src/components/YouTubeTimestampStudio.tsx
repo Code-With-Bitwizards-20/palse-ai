@@ -33,7 +33,7 @@ interface YouTubeTimestampStudioProps {
   initialTitle?: string;
   author?: string;
   url: string;
-  onUploadOriginal: () => void;
+  onUploadOriginal: (savedClips?: YouTubeTimestampClip[]) => void;
   onChangeUrl: () => void;
 }
 
@@ -206,13 +206,16 @@ export function YouTubeTimestampStudio({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={onUploadOriginal}
+              type="button"
+              onClick={() => onUploadOriginal(clips)}
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white text-xs font-bold transition-all shadow-lg shadow-cyan-500/20 flex items-center gap-1.5"
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>Upload Original to Render MP4</span>
+              <span>
+                Upload Original to Render MP4{clips.length > 0 ? ` (${clips.length} Timestamp${clips.length === 1 ? '' : 's'})` : ''}
+              </span>
             </button>
             <button
               onClick={onChangeUrl}

@@ -46,6 +46,7 @@ services:
       DATABASE_URL: postgresql://shorts_user:shorts_secure_password@postgres:5432/shorts_db
       REDIS_URL: redis://redis:6379
       MEDIA_WORKER_URL: http://media-worker:8080
+      WORKER_SECRET: ${WORKER_SECRET:-dev-docker-change-me-in-production}
       STORAGE_DRIVER: local
       UPLOAD_DIR: /app/uploads
     volumes:
@@ -66,6 +67,8 @@ services:
       - '8080:8080'
     environment:
       PORT: 8080
+      WORKER_SECRET: ${WORKER_SECRET:-dev-docker-change-me-in-production}
+      ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:-http://localhost:3000}
       DATABASE_URL: postgresql://shorts_user:shorts_secure_password@postgres:5432/shorts_db
       REDIS_URL: redis://redis:6379
       UPLOAD_DIR: /app/uploads

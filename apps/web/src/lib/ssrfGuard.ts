@@ -1,9 +1,13 @@
 /**
  * SSRF Protection Guard
- * Blocks requests to private/loopback IP ranges and non-HTTPS URLs.
+ * Blocks requests to private/loopback/metadata IP ranges, internal hostnames,
+ * non-HTTPS URLs, and unsafe redirect hops.
  */
 
 const PRIVATE_IP_PATTERNS = [
+  // Unspecified / current network
+  /^0\./,
+  /^::$/,
   // Loopback
   /^127\./,
   /^::1$/,
@@ -13,19 +17,25 @@ const PRIVATE_IP_PATTERNS = [
   /^fe80:/i,
   // Private class A
   /^10\./,
+  // Carrier-grade NAT (RFC 6598): 100.64.0.0 – 100.127.255.255
+  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
   // Private class B: 172.16.0.0 – 172.31.255.255
   /^172\.(1[6-9]|2\d|3[01])\./,
   // Private class C
   /^192\.168\./,
+  // IPv6 Unique Local (fc00::/7)
+  /^f[cd][0-9a-f]{0,2}:/i,
   // IPv4-mapped IPv6
-  /^::ffff:10\./,
-  /^::ffff:127\./,
-  /^::ffff:192\.168\./,
-  /^::ffff:172\.(1[6-9]|2\d|3[01])\./,
+  /^::ffff:0\./i,
+  /^::ffff:10\./i,
+  /^::ffff:127\./i,
+  /^::ffff:169\.254\./i,
+  /^::ffff:192\.168\./i,
+  /^::ffff:172\.(1[6-9]|2\d|3[01])\./i,
   // Multicast / reserved
   /^224\./,
   /^240\./,
-  // AWS metadata
+  // AWS / cloud metadata
   /^169\.254\.169\.254$/,
 ];
 
@@ -46,7 +56,7 @@ export function checkSsrf(rawUrl: string): SsrfCheckResult {
     return { allowed: false, reason: 'Invalid URL format.' };
   }
 
-  // Only allow HTTPS
+  // Only allow HTTPS (blocks http:, file:, ftp:, gopher:, javascript:, data:)
   if (parsed.protocol !== 'https:') {
     return { allowed: false, reason: 'Only HTTPS URLs are allowed.' };
   }
@@ -62,10 +72,91 @@ export function checkSsrf(rawUrl: string): SsrfCheckResult {
     }
   }
 
-  // Block plain "localhost" or hostnames that end with .local
-  if (bare === 'localhost' || bare.endsWith('.local')) {
+  // Block plain "localhost" or internal hostnames (.local, .internal, cloud metadata)
+  if (
+    bare === 'localhost' ||
+    bare.endsWith('.local') ||
+    bare.endsWith('.internal') ||
+    bare === 'metadata.google.internal' ||
+    bare === 'metadata'
+  ) {
     return { allowed: false, reason: 'URL resolves to a private or reserved address.' };
   }
 
   return { allowed: true };
+}
+
+export interface SafeFetchHeadResult {
+  response?: Response;
+  finalUrl: string;
+  ssrfBlocked?: boolean;
+  error?: string;
+}
+
+/**
+ * Perform a HEAD request (with optional Range GET fallback on 405) using
+ * manual redirect handling so every redirect hop is checked against checkSsrf().
+ */
+export async function safeFetchHead(
+  initialUrl: string,
+  options?: { timeoutMs?: number; maxRedirects?: number; fetchImpl?: typeof fetch }
+): Promise<SafeFetchHeadResult> {
+  const timeoutMs = options?.timeoutMs ?? 15_000;
+  const maxRedirects = options?.maxRedirects ?? 4;
+  const fetchFn = options?.fetchImpl ?? fetch;
+
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const check = checkSsrf(currentUrl);
+    if (!check.allowed) {
+      return {
+        finalUrl: currentUrl,
+        ssrfBlocked: true,
+        error: check.reason ?? 'URL blocked by SSRF protection.',
+      };
+    }
+
+    let res: Response;
+    try {
+      res = await fetchFn(currentUrl, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
+      if (res.status === 405 || res.status === 501) {
+        res = await fetchFn(currentUrl, {
+          method: 'GET',
+          headers: { Range: 'bytes=0-0' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        // We only need headers; cancel body immediately so large files aren't downloaded here
+        res.body?.cancel().catch(() => {});
+      }
+    } catch {
+      return {
+        finalUrl: currentUrl,
+        error: 'Could not connect to the remote media URL. Please ensure it is publicly accessible.',
+      };
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) {
+        return { finalUrl: currentUrl, error: 'Redirect response missing Location header.' };
+      }
+      try {
+        currentUrl = new URL(location, currentUrl).toString();
+      } catch {
+        return { finalUrl: currentUrl, error: 'Invalid redirect Location header.' };
+      }
+      continue;
+    }
+
+    return { response: res, finalUrl: currentUrl };
+  }
+
+  return { finalUrl: currentUrl, error: 'Too many redirects while validating remote URL.' };
 }

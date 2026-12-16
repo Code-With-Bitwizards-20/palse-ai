@@ -239,6 +239,9 @@ export default function StudioPage() {
   } | null>(null);
   const [youtubePreviewId, setYoutubePreviewId] = useState<string | null>(null);
   const [youtubeMetadata, setYoutubeMetadata] = useState<{ title?: string; author?: string; url?: string } | null>(null);
+  const [pendingEdlClips, setPendingEdlClips] = useState<
+    Array<{ startTime: number; endTime: number; title: string }>
+  >([]);
 
   // ── Modals & Inline Rename ──
   const [isFindMomentsOpen, setIsFindMomentsOpen] = useState(false);
@@ -493,12 +496,14 @@ export default function StudioPage() {
       return objUrl;
     });
 
+    let detectedDur = 120;
     const vid = document.createElement('video');
     vid.preload = 'metadata';
     vid.src = objUrl;
     await new Promise<void>((res) => {
       vid.onloadedmetadata = () => {
-        setVideoDuration(vid.duration && Number.isFinite(vid.duration) ? vid.duration : 120);
+        detectedDur = vid.duration && Number.isFinite(vid.duration) ? vid.duration : 120;
+        setVideoDuration(detectedDur);
         setVideoWidth(vid.videoWidth || 1920);
         setVideoHeight(vid.videoHeight || 1080);
         res();
@@ -525,12 +530,34 @@ export default function StudioPage() {
           if (xhr.status >= 200 && xhr.status < 300) {
             resolve(parsed);
           } else {
-            reject(new Error(parsed.error || `Upload failed (${xhr.status} ${xhr.statusText})`));
+            if (xhr.status === 503) {
+              setWorkerHealth({
+                checked: true,
+                reachable: false,
+                message: parsed.message || parsed.error || 'Worker unavailable.',
+              });
+            }
+            reject(new Error(parsed.message || parsed.error || `Upload failed (${xhr.status} ${xhr.statusText})`));
           }
         };
         xhr.onerror = () => reject(new Error('Network error during upload to remote cloud worker.'));
         xhr.send(form);
       });
+
+      if (pendingEdlClips.length > 0) {
+        const mapped = pendingEdlClips
+          .map((c) => ({
+            startTime: Math.max(0, Math.min(detectedDur - 0.5, c.startTime)),
+            endTime: Math.max(1, Math.min(detectedDur, c.endTime)),
+            title: c.title,
+          }))
+          .filter((c) => c.endTime > c.startTime);
+        if (mapped.length > 0) {
+          setCustomRanges(mapped);
+          setBatchMode('custom-ranges');
+        }
+        setPendingEdlClips([]);
+      }
 
       setUploadResult(result);
       setPhase('options');
@@ -539,7 +566,7 @@ export default function StudioPage() {
     } finally {
       setIsUploading(false);
     }
-  }, []);
+  }, [pendingEdlClips]);
 
   // ─── URL Import Handler (YouTube 422 Mapping + Direct URL Validation) ─────
   const handleUrlImport = useCallback(async (overrideUrl?: string) => {
@@ -611,7 +638,12 @@ export default function StudioPage() {
         }
 
         if (res.status === 503) {
-          setWorkerError(data.error || 'Cloud processing is temporarily unavailable.');
+          setWorkerHealth({
+            checked: true,
+            reachable: false,
+            message: data.message || data.error || 'Cloud processing is temporarily unavailable.',
+          });
+          setWorkerError(data.message || data.error || 'Cloud processing is temporarily unavailable.');
           return;
         }
 
@@ -751,9 +783,16 @@ export default function StudioPage() {
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 503) {
+        setWorkerHealth({
+          checked: true,
+          reachable: false,
+          message: data.message || data.error || 'Remote cloud worker is offline.',
+        });
+      }
       if (!res.ok || !data.jobId) {
-        setWorkerError(data.error || `Failed to start job (HTTP ${res.status}).`);
+        setWorkerError(data.message || data.error || `Failed to start job (HTTP ${res.status}).`);
         return;
       }
 
@@ -864,21 +903,34 @@ export default function StudioPage() {
           <strong>Cloud-First Pipeline</strong> — video cutting, reframing, and caption burn-in execute on the remote worker.
         </span>
         {workerHealth.checked && (
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-              workerHealth.reachable
-                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
-            }`}
-          >
+          <span className="inline-flex items-center gap-1.5">
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                workerHealth.reachable ? 'bg-emerald-400' : 'bg-amber-400'
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                workerHealth.reachable
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
               }`}
-            />
-            {workerHealth.reachable
-              ? `Worker Online (${workerHealth.encoderType || 'CPU'} • ${workerHealth.encoderName || 'libx264'})`
-              : 'Worker Offline (Configure MEDIA_WORKER_URL)'}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  workerHealth.reachable ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              {workerHealth.reachable
+                ? `Worker Online (${workerHealth.encoderType || 'CPU'} • ${workerHealth.encoderName || 'libx264'})`
+                : 'Worker Offline (Configure MEDIA_WORKER_URL)'}
+            </span>
+            {!workerHealth.reachable && (
+              <button
+                type="button"
+                onClick={checkWorkerHealth}
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold border border-slate-700 bg-slate-900/70 text-slate-300 hover:text-white hover:border-slate-500"
+                title="Re-check remote media worker connection"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Re-check
+              </button>
+            )}
           </span>
         )}
       </div>
@@ -1121,39 +1173,65 @@ export default function StudioPage() {
             </div>
 
             {sourceTab === 'upload' ? (
-              isUploading ? (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="border-2 border-dashed border-cyan-500/40 rounded-2xl p-8 sm:p-10 flex flex-col items-center justify-center gap-4 bg-slate-900/50"
-                >
-                  <Cloud className="h-12 w-12 text-cyan-400 animate-pulse" />
-                  <div className="text-center">
-                    <p className="font-semibold text-white">Uploading video to cloud media worker...</p>
-                    <p className="text-xs text-slate-400 mt-1">{videoFile?.name}</p>
+              <div className="space-y-4">
+                {pendingEdlClips.length > 0 && (
+                  <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-cyan-200">
+                    <span>
+                      <strong>{pendingEdlClips.length} YouTube timestamp marker{pendingEdlClips.length === 1 ? '' : 's'} queued.</strong>{' '}
+                      Upload your own downloaded MP4 below and those exact time ranges will pre-load in Custom Times.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingEdlClips([])}
+                      className="text-[11px] text-slate-300 hover:text-white underline"
+                    >
+                      Clear markers
+                    </button>
                   </div>
-                  <div className="w-full max-w-xs h-2.5 bg-slate-800 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-cyan-400 transition-all duration-200"
-                      style={{ width: `${uploadProgress}%` }}
-                    />
+                )}
+                {isUploading ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="border-2 border-dashed border-cyan-500/40 rounded-2xl p-8 sm:p-10 flex flex-col items-center justify-center gap-4 bg-slate-900/50"
+                  >
+                    <Cloud className="h-12 w-12 text-cyan-400 animate-pulse" />
+                    <div className="text-center">
+                      <p className="font-semibold text-white">Uploading video to cloud media worker...</p>
+                      <p className="text-xs text-slate-400 mt-1">{videoFile?.name}</p>
+                    </div>
+                    <div className="w-full max-w-xs h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-cyan-400 transition-all duration-200"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
+                    <span className="text-xs text-cyan-400 font-mono">{uploadProgress}%</span>
                   </div>
-                  <span className="text-xs text-cyan-400 font-mono">{uploadProgress}%</span>
-                </div>
-              ) : (
-                <DualSourceDropzone
-                  onVideoSelected={handleFileSelected}
-                  onUrlSubmitted={(url) => handleUrlImport(url)}
-                  isProcessing={isUploading}
-                />
-              )
+                ) : (
+                  <DualSourceDropzone
+                    onVideoSelected={handleFileSelected}
+                    onUrlSubmitted={(url) => handleUrlImport(url)}
+                    isProcessing={isUploading}
+                  />
+                )}
+              </div>
             ) : youtubePreviewId ? (
               <YouTubeTimestampStudio
                 videoId={youtubePreviewId}
                 initialTitle={youtubeMetadata?.title}
                 author={youtubeMetadata?.author}
                 url={youtubeMetadata?.url || `https://www.youtube.com/watch?v=${youtubePreviewId}`}
-                onUploadOriginal={() => {
+                onUploadOriginal={(savedClips) => {
+                  if (Array.isArray(savedClips) && savedClips.length > 0) {
+                    setPendingEdlClips(
+                      savedClips.map((c) => ({
+                        startTime: c.startTime,
+                        endTime: c.endTime,
+                        title: c.title,
+                      }))
+                    );
+                  }
                   setYoutubePreviewId(null);
                   setSourceTab('upload');
                 }}
@@ -1179,7 +1257,7 @@ export default function StudioPage() {
                     value={urlImportValue}
                     onChange={(e) => setUrlImportValue(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleUrlImport()}
-                    placeholder="https://example.com/video.mp4 or https://youtube.com/watch?v=..."
+                    placeholder="https://mycdn.example.com/video.mp4"
                     className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
                   />
                   <button
@@ -1697,14 +1775,28 @@ export default function StudioPage() {
                   <button
                     type="button"
                     onClick={submitJob}
-                    disabled={shorts.length === 0}
-                    className="flex items-center gap-2 bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 disabled:opacity-50 text-white text-sm font-bold px-5 py-3 rounded-xl shadow-lg shadow-cyan-500/20 transition-all active:scale-95 min-h-[44px]"
+                    disabled={shorts.length === 0 || (workerHealth.checked && !workerHealth.reachable)}
+                    title={
+                      workerHealth.checked && !workerHealth.reachable
+                        ? 'Worker unavailable — start npm run dev:all locally or configure MEDIA_WORKER_URL'
+                        : undefined
+                    }
+                    className="flex items-center gap-2 bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold px-5 py-3 rounded-xl shadow-lg shadow-cyan-500/20 transition-all active:scale-95 min-h-[44px]"
                   >
                     <Cloud className="h-4 w-4" />
-                    <span>Render {shorts.length} Clip{shorts.length === 1 ? '' : 's'} on Cloud Worker</span>
+                    <span>
+                      {workerHealth.checked && !workerHealth.reachable
+                        ? 'Worker Unavailable'
+                        : `Render ${shorts.length} Clip${shorts.length === 1 ? '' : 's'} on Cloud Worker`}
+                    </span>
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
+                {workerHealth.checked && !workerHealth.reachable && (
+                  <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                    Remote media worker is offline. Run <code className="font-mono">npm run dev:all</code> locally or configure <code className="font-mono">MEDIA_WORKER_URL</code> and <code className="font-mono">WORKER_SECRET</code> in production, then click <strong>Re-check</strong> above.
+                  </p>
+                )}
 
                 <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                   {shorts.map((short, idx) => (

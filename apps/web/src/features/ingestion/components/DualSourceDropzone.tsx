@@ -96,11 +96,18 @@ export function DualSourceDropzone({
       setImportError('Please confirm that you are authorized to process this media URL.');
       return;
     }
+    const validation = validateVideoUrl(trimmed);
+    setUrlValidation(validation);
+    if (!validation.isValid) {
+      setImportError(validation.errorMessage || 'Please enter a valid HTTPS direct video URL.');
+      return;
+    }
+    setImportError(null);
     if (onUrlSubmitted) {
       onUrlSubmitted(trimmed);
       return;
     }
-    if (urlValidation && !urlValidation.isDirectMedia && urlValidation.platform !== 'unknown') {
+    if (!validation.isDirectMedia && validation.platform !== 'unknown') {
       setActiveTab('platforms');
     }
   };
@@ -251,7 +258,7 @@ export function DualSourceDropzone({
                     value={urlInput}
                     onChange={(e) => handleUrlChange(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleImportUrl()}
-                    placeholder="https://example.com/video.mp4 or https://youtube.com/watch?v=..."
+                    placeholder="https://mycdn.example.com/video.mp4"
                     className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-4 py-3 pr-9 text-sm text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none focus:ring-1 focus:ring-cyan-400 transition-colors"
                   />
                   {urlInput && (
@@ -273,9 +280,14 @@ export function DualSourceDropzone({
                   className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-3 text-xs font-bold text-white shadow-lg shadow-cyan-500/20 transition-all min-h-[44px] shrink-0"
                 >
                   <DownloadCloud className="h-4 w-4" />
-                  <span>Import on Cloud</span>
+                  <span>
+                    {urlValidation?.platform === 'youtube' ? 'Open Timestamp Preview' : 'Validate & Queue URL'}
+                  </span>
                 </button>
               </div>
+              <p className="text-[11px] text-slate-400 mt-1.5">
+                YouTube links can only be previewed with timestamp markers (never scraped or downloaded). Upload your own downloaded MP4 or paste a direct HTTPS video file URL for remote clipping.
+              </p>
             </div>
 
             {urlValidation && !urlValidation.isDirectMedia && urlValidation.platform !== 'unknown' && (
@@ -287,8 +299,8 @@ export function DualSourceDropzone({
                       {urlValidation.platform.toUpperCase()} Link Detected (Terms-Compliant Mode)
                     </p>
                     <p className="text-slate-300 mt-1">
-                      YouTube and platform watch pages do not permit automated stream ripping. Click{' '}
-                      <strong>Import on Cloud</strong> to open the official YouTube Preview &amp; Timestamp Studio, or upload your exported video file directly.
+                      YouTube and platform watch links can only be previewed — PulseCut AI never downloads or rips streams. Click{' '}
+                      <strong>Open Timestamp Preview</strong> to mark clips on the official embed player, then upload your own downloaded MP4 for remote rendering.
                     </p>
                   </div>
                 </div>

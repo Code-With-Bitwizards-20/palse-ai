@@ -6,7 +6,8 @@
     "dev": "npm --prefix ../.. run build --workspace=@shorts/platform-presets && npm --prefix ../.. run build --workspace=@shorts/shared --workspace=@shorts/video-config && next dev -p 3000",
     "build": "npm --prefix ../.. run build --workspace=@shorts/platform-presets && npm --prefix ../.. run build --workspace=@shorts/shared --workspace=@shorts/video-config && next build",
     "start": "next start -p 3000",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --experimental-strip-types --test src/lib/ssrfGuard.test.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.4.1",

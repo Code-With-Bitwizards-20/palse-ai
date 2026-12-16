@@ -175,26 +175,29 @@ openssl rand -hex 32
    ```bash
    railway login
    railway init
-   railway up --dockerfile services/media-worker/Dockerfile.worker
+   railway up --dockerfile Dockerfile.worker
    ```
 3. Set environment variables in Railway dashboard:
-   - `DATABASE_URL`, `REDIS_URL`, `STORAGE_DRIVER`, `UPLOAD_DIR`, `WORKER_SECRET`
+   - `DATABASE_URL`, `REDIS_URL`, `STORAGE_DRIVER`, `UPLOAD_DIR`, `WORKER_SECRET`, `ALLOWED_ORIGIN`
    - `S3_*` variables if using R2
-4. Note the generated Railway URL (e.g. `https://my-worker.up.railway.app`)
+4. Note the generated HTTPS Railway URL (e.g. `https://my-worker.up.railway.app`) — never use `http://localhost` in production.
+
+> [!NOTE]
+> Free hosting tiers (Railway trial credits, Fly.io small VMs, Hugging Face Spaces 2 vCPU / 16 GB RAM, Oracle Cloud Always Free ARM) have sleep timers, CPU-hour caps, or memory limits. Heavy 1080p/4K FFmpeg encoding can exceed constrained free tiers; tune `MAX_CONCURRENT_JOBS=1` on small instances.
 
 #### Option B: Self-Host on any VPS / home server
 
 ```bash
 # On your server:
-git clone https://github.com/Code-With-Bitwizards-20/pulsecut-local-ai.git
-cd pulsecut-local-ai
+git clone https://github.com/Code-With-Bitwizards-20/palse-ai.git
+cd palse-ai
 
-# Build the Docker image
-docker build -f services/media-worker/Dockerfile.worker -t pulsecut-worker .
+# Build the Docker image (Dockerfile.worker lives at the repository root)
+docker build -f Dockerfile.worker -t palse-worker .
 
 # Run with environment variables
 docker run -d \
-  --name pulsecut-worker \
+  --name palse-worker \
   --restart unless-stopped \
   -p 8080:8080 \
   -v /data/uploads:/app/uploads \
@@ -207,8 +210,9 @@ docker run -d \
   -e S3_SECRET_ACCESS_KEY="..." \
   -e S3_REGION="auto" \
   -e WORKER_SECRET="your-secret-here" \
+  -e ALLOWED_ORIGIN="https://palse-ai-by-code-with-bitwizards.vercel.app" \
   -e MAX_CONCURRENT_JOBS=2 \
-  pulsecut-worker
+  palse-worker
 ```
 
 Use a reverse proxy (nginx/Caddy) with TLS in front of port 8080 for HTTPS.
@@ -257,9 +261,10 @@ If `encoderType` is `GPU`, hardware acceleration was detected. If `CPU`, that's 
 - [ ] `DATABASE_URL` points to a managed PostgreSQL instance (not SQLite)
 - [ ] `REDIS_URL` points to a managed Redis instance
 - [ ] `STORAGE_DRIVER` is `r2` or `s3` (not `local`) for multi-instance deployments
-- [ ] Worker is accessible via HTTPS (not plain HTTP)
-- [ ] `NEXT_PUBLIC_MEDIA_WORKER_URL` is set in Vercel environment variables
-- [ ] `MEDIA_WORKER_URL` is set in Vercel environment variables (server-side)
+- [ ] Worker is accessible via HTTPS (never `localhost` or plain HTTP in production)
+- [ ] `ALLOWED_ORIGIN` on the worker matches your production Next.js origin (comma-separated if multiple)
+- [ ] `MEDIA_WORKER_URL` is set in Vercel/Netlify environment variables (server-side only)
+- [ ] `WORKER_SECRET` matches identically on Next.js and the media worker (never prefixed with `NEXT_PUBLIC_`)
 - [ ] Health check endpoint responds: `GET /health` → `{ status: 'healthy' }`
 - [ ] `MAX_CONCURRENT_JOBS` is tuned to your server's CPU count (default: 2)
 - [ ] `OUTPUT_RETENTION_HOURS` is set — clips are deleted after this many hours

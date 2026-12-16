@@ -50,20 +50,29 @@ export function validateVideoUrl(input: string): UrlValidationResult {
     };
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return {
       isValid: false,
       normalizedUrl: trimmed,
       platform: 'unknown',
       isDirectMedia: false,
-      errorMessage: 'Only HTTP and HTTPS URLs are supported for media processing.',
+      errorMessage: 'Only HTTPS direct video URLs (or HTTP/HTTPS YouTube preview links) are supported.',
     };
   }
 
   const host = parsed.hostname.toLowerCase();
 
-  // 1. Direct Media Check (CORS permitting)
+  // 1. Direct Media Check (HTTPS required for remote worker ingestion)
   if (DIRECT_MEDIA_EXTENSIONS.test(parsed.pathname) || DIRECT_MEDIA_EXTENSIONS.test(parsed.href)) {
+    if (parsed.protocol !== 'https:') {
+      return {
+        isValid: false,
+        normalizedUrl: parsed.href,
+        platform: 'direct-media',
+        isDirectMedia: false,
+        errorMessage: 'Direct media URLs must use HTTPS for secure remote worker ingestion.',
+      };
+    }
     return {
       isValid: true,
       normalizedUrl: parsed.href,
@@ -80,12 +89,12 @@ export function validateVideoUrl(input: string): UrlValidationResult {
       platform: 'youtube',
       isDirectMedia: false,
       helpMessage:
-        'YouTube videos cannot be scraped directly in the browser due to CORS security restrictions and terms.',
+        'YouTube links can only be previewed with timestamp markers — they cannot be directly downloaded or clipped.',
       officialExportInstructions: [
         'Open YouTube Studio (studio.youtube.com) on your computer.',
         'Navigate to "Content" and locate your video or livestream VOD.',
         'Click the three dots (⋮) next to the video and select "Download" to save the original MP4 file.',
-        'Drop the downloaded MP4 directly into PulseCut AI for instant local processing.',
+        'Upload your downloaded MP4 directly into PulseCut AI for remote cloud rendering.',
       ],
     };
   }
@@ -144,6 +153,6 @@ export function validateVideoUrl(input: string): UrlValidationResult {
     platform: 'unknown',
     isDirectMedia: false,
     helpMessage:
-      'This URL does not end in a direct media format (.mp4, .webm). PulseCut AI will test if it returns a CORS-accessible video stream.',
+      'This URL does not end in a direct media format (.mp4, .webm, .mov, .mkv). PulseCut AI will validate whether it is a permitted HTTPS video stream.',
   };
 }

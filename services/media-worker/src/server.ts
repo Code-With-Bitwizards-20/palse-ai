@@ -10,7 +10,7 @@ import * as crypto from 'node:crypto';
 import * as stream from 'node:stream';
 import * as dns from 'node:dns/promises';
 import * as net from 'node:net';
-import { detectWorkerHardware, detectedEncoder } from './ffmpeg.js';
+import { detectWorkerHardware, detectedEncoder, checkFfmpegAvailable } from './ffmpeg.js';
 import { runMediaPipeline, type PipelineOptions, type PipelineResult } from './pipeline.js';
 import type { JobProgressEvent, GeneratedClip } from '@shorts/shared';
 
@@ -44,29 +44,66 @@ interface JobState {
   completedAt?: string;
   clips: GeneratedClip[];
   logs: string[];
+  outputDirectory: string;
+  downloadedSourceDir?: string;
   cancelController: AbortController;
 }
 
 const jobs = new Map<string, JobState>();
 const sseListeners = new Map<string, Set<http.ServerResponse>>();
 
+const ALLOWED_VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv|m4v)$/i;
+const ALLOWED_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/x-msvideo',
+  'video/avi',
+  'video/x-matroska',
+]);
+
+function cleanupDirBestEffort(dir: string | undefined, attemptsLeft = 4): void {
+  if (!dir) return;
+  try {
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  } catch {
+    if (attemptsLeft > 1) {
+      setTimeout(() => cleanupDirBestEffort(dir, attemptsLeft - 1), 600).unref();
+    }
+  }
+}
+
 // ─────────────────────────── Auth & CORS ──────────────────────────────────────
-function setCORSHeaders(res: http.ServerResponse): void {
-  const allowedOrigin = process.env.ALLOWED_ORIGIN || '*';
-  res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+function setCORSHeaders(req: http.IncomingMessage | undefined, res: http.ServerResponse): void {
+  const rawAllowed = (process.env.ALLOWED_ORIGIN || '').trim();
+  if (!rawAllowed || rawAllowed === '*') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  } else {
+    const allowedList = rawAllowed.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+    const reqOrigin = (req?.headers.origin || '').replace(/\/+$/, '');
+    if (reqOrigin && allowedList.includes(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+    } else if (allowedList.length > 0) {
+      res.setHeader('Access-Control-Allow-Origin', allowedList[0]);
+      res.setHeader('Vary', 'Origin');
+    }
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Worker-Secret, Range');
 }
 
-function sendJSON(res: http.ServerResponse, status: number, body: unknown): void {
-  setCORSHeaders(res);
+function sendJSON(res: http.ServerResponse, status: number, body: unknown, req?: http.IncomingMessage): void {
+  setCORSHeaders(req, res);
   const payload = JSON.stringify(body);
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(payload);
 }
 
-function sendError(res: http.ServerResponse, status: number, message: string, code = 'WORKER_ERROR'): void {
-  sendJSON(res, status, { error: message, code });
+function sendError(res: http.ServerResponse, status: number, message: string, code = 'WORKER_ERROR', req?: http.IncomingMessage): void {
+  sendJSON(res, status, { error: message, code }, req);
 }
 
 function verifyWorkerAuth(req: http.IncomingMessage): boolean {
@@ -323,15 +360,34 @@ function cleanupExpiredArtifacts(): void {
 }
 
 // ─────────────────────────── Route: GET /health ───────────────────────────────
-function handleHealth(res: http.ServerResponse): void {
+async function handleHealth(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const uptimeSeconds = Math.floor((Date.now() - startedAt) / 1000);
   const activeJobs = [...jobs.values()].filter(j => j.status === 'RUNNING' || j.status === 'QUEUED').length;
+  const ff = await checkFfmpegAvailable(3000);
+
+  if (!ff.ok) {
+    sendJSON(res, 503, {
+      status: 'degraded',
+      error: 'FFMPEG_UNAVAILABLE',
+      detail: ff.error,
+      hardware: {
+        encoderType: detectedEncoder.encoderType,
+        encoderName: detectedEncoder.encoderName,
+        ffmpegVersion: 'missing',
+      },
+      uptime: uptimeSeconds,
+      activeJobs,
+      timestamp: new Date().toISOString(),
+    }, req);
+    return;
+  }
+
   sendJSON(res, 200, {
     status: 'healthy',
     hardware: {
       encoderType: detectedEncoder.encoderType,
       encoderName: detectedEncoder.encoderName,
-      ffmpegVersion: detectedEncoder.ffmpegVersion,
+      ffmpegVersion: ff.version,
     },
     limits: {
       maxConcurrentJobs: MAX_CONCURRENT_JOBS,
@@ -342,25 +398,34 @@ function handleHealth(res: http.ServerResponse): void {
     uptime: uptimeSeconds,
     activeJobs,
     timestamp: new Date().toISOString(),
-  });
+  }, req);
 }
 
 // ─────────────────────────── Route: POST /api/upload ─────────────────────────
 async function handleUpload(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const jobId = crypto.randomUUID();
+  const uploadDest = path.join(UPLOAD_DIR, 'uploads', jobId);
   try {
-    const jobId = crypto.randomUUID();
-    const uploadDest = path.join(UPLOAD_DIR, 'uploads', jobId);
     fs.mkdirSync(uploadDest, { recursive: true });
 
     const { files } = await parseMultipart(req);
     if (files.length === 0) {
-      sendError(res, 400, 'No file found in multipart body', 'BAD_REQUEST');
+      cleanupDirBestEffort(uploadDest);
+      sendError(res, 400, 'No file found in multipart body', 'BAD_REQUEST', req);
       return;
     }
 
     const file = files[0];
+    const cleanMime = (file.mimeType || '').split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_VIDEO_MIMES.has(cleanMime) && !ALLOWED_VIDEO_EXTENSIONS.test(file.filename)) {
+      cleanupDirBestEffort(uploadDest);
+      sendError(res, 415, `Unsupported media type "${cleanMime || file.filename}". Allowed: mp4, webm, mov, mkv, avi.`, 'INVALID_MIME_TYPE', req);
+      return;
+    }
+
     if (file.data.length > MAX_UPLOAD_BYTES) {
-      sendError(res, 413, 'Uploaded file exceeds maximum size limit.', 'FILE_TOO_LARGE');
+      cleanupDirBestEffort(uploadDest);
+      sendError(res, 413, 'Uploaded file exceeds maximum size limit.', 'FILE_TOO_LARGE', req);
       return;
     }
 
@@ -373,10 +438,11 @@ async function handleUpload(req: http.IncomingMessage, res: http.ServerResponse)
       jobId,
       originalName: file.filename,
       sizeBytes: file.data.length,
-    });
+    }, req);
   } catch (err: any) {
+    cleanupDirBestEffort(uploadDest);
     const status = err.message?.includes('too large') ? 413 : 500;
-    sendError(res, status, `Upload failed: ${err.message}`);
+    sendError(res, status, `Upload failed: ${err.message}`, 'WORKER_ERROR', req);
   }
 }
 
@@ -448,6 +514,7 @@ async function handleCreateJob(req: http.IncomingMessage, res: http.ServerRespon
       startedAt: new Date().toISOString(),
       clips: [],
       logs: [`[${new Date().toISOString()}] Job queued`],
+      outputDirectory,
       cancelController,
     };
     jobs.set(jobId, jobState);
@@ -471,11 +538,14 @@ async function handleCreateJob(req: http.IncomingMessage, res: http.ServerRespon
 
           const downloadDest = path.join(UPLOAD_DIR, 'uploads', jobId);
           fs.mkdirSync(downloadDest, { recursive: true });
+          jobState.downloadedSourceDir = downloadDest;
           resolvedSourcePath = path.join(downloadDest, 'remote_source.mp4');
 
           await safeDownloadRemoteMedia(urlSource, resolvedSourcePath, cancelController.signal);
         }
       } catch (dlErr: any) {
+        cleanupDirBestEffort(jobState.downloadedSourceDir);
+        cleanupDirBestEffort(jobState.outputDirectory);
         if ((jobState.status as string) === 'CANCELLED' || cancelController.signal.aborted) {
           return;
         }
@@ -556,6 +626,8 @@ async function handleCreateJob(req: http.IncomingMessage, res: http.ServerRespon
         });
       } catch (err: any) {
         if ((jobState.status as string) === 'CANCELLED' || cancelController.signal.aborted) {
+          cleanupDirBestEffort(jobState.outputDirectory);
+          cleanupDirBestEffort(jobState.downloadedSourceDir);
           broadcastSSE(jobId, {
             jobId,
             projectId: resolvedProjectId,
@@ -714,7 +786,7 @@ function handleJobEvents(jobId: string, req: http.IncomingMessage, res: http.Ser
   const job = jobs.get(jobId);
   if (!job) { sendError(res, 404, `Job ${jobId} not found`, 'NOT_FOUND'); return; }
 
-  setCORSHeaders(res);
+  setCORSHeaders(req, res);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
@@ -769,6 +841,11 @@ function handleCancelJob(jobId: string, res: http.ServerResponse): void {
   job.completedAt = new Date().toISOString();
   job.cancelController.abort();
   job.logs.push(`[${new Date().toISOString()}] Job cancelled by user`);
+  // Remove partial output clips and downloaded temp source immediately (with retry for Windows locks)
+  setTimeout(() => {
+    cleanupDirBestEffort(job.outputDirectory);
+    cleanupDirBestEffort(job.downloadedSourceDir);
+  }, 500).unref();
 
   broadcastSSE(jobId, {
     jobId,
@@ -838,7 +915,7 @@ async function handleDownload(
   };
   const contentType = mimeTypes[ext] || 'application/octet-stream';
 
-  setCORSHeaders(res);
+  setCORSHeaders(req, res);
 
   // HTTP Range support for HTML5 <video controls> seeking in PhoneFramePreview
   const range = req.headers.range;
@@ -882,7 +959,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   const url = req.url || '/';
 
   if (method === 'OPTIONS') {
-    setCORSHeaders(res);
+    setCORSHeaders(req, res);
     res.writeHead(204);
     res.end();
     return;
@@ -891,7 +968,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   const urlPath = url.split('?')[0];
 
   if (method === 'GET' && urlPath === '/health') {
-    handleHealth(res);
+    await handleHealth(req, res);
     return;
   }
 
@@ -967,6 +1044,14 @@ async function main(): Promise<void> {
   server.listen(PORT, () => {
     console.log(`[Server] Media worker listening on port ${PORT}`);
     console.log(`[Server] UPLOAD_DIR=${UPLOAD_DIR}, MAX_CONCURRENT_JOBS=${MAX_CONCURRENT_JOBS}`);
+    if (!getConfiguredWorkerSecret()) {
+      console.warn(
+        '[Server] WARNING: WORKER_SECRET is unset or using the placeholder value. Authentication is disabled until WORKER_SECRET is configured.'
+      );
+    }
+    if (!process.env.ALLOWED_ORIGIN) {
+      console.warn('[Server] NOTE: ALLOWED_ORIGIN is unset; CORS allows "*". Set ALLOWED_ORIGIN in production.');
+    }
   });
 
   process.on('SIGINT', () => { clearInterval(cleanupTimer); server.close(() => process.exit(0)); });

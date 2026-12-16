@@ -4,8 +4,8 @@
   <img src="apps/web/public/favicon.svg" width="80" alt="PulseCut Logo" />
   <h3>Turn Long Videos Into Scroll-Stopping Shorts — Powered by Cloud AI</h3>
   <p>
-    <a href="https://pulsecut-ai.vercel.app" target="_blank"><strong>🌐 Live Demo</strong></a> •
-    <a href="https://pulsecut-ai.vercel.app/studio" target="_blank"><strong>🎬 Open Studio</strong></a> •
+    <a href="https://palse-ai-by-code-with-bitwizards.vercel.app/" target="_blank"><strong>🌐 Live Demo</strong></a> •
+    <a href="https://palse-ai-by-code-with-bitwizards.vercel.app/studio" target="_blank"><strong>🎬 Open Studio</strong></a> •
     <a href="DEPLOYMENT.md"><strong>🚀 Deployment Guide</strong></a>
   </p>
   <p>
@@ -93,13 +93,15 @@ pulsecut-ai/
 │   └── video-config/         # Bitrate & codec configuration
 ├── services/
 │   └── media-worker/         # Docker FFmpeg worker (Node.js HTTP)
-│       ├── src/
-│       │   ├── server.ts     # HTTP server entry point
-│       │   ├── worker.ts     # Job state + HTTP handlers
-│       │   ├── pipeline.ts   # FFmpeg encoding pipeline
-│       │   ├── ffmpeg.ts     # Hardware detection
-│       │   └── subtitles.ts  # ASS subtitle generation
-│       └── Dockerfile.worker # Production Docker image
+│       └── src/
+│           ├── server.ts     # HTTP server entry point
+│           ├── pipeline.ts   # FFmpeg encoding pipeline
+│           ├── ffmpeg.ts     # Hardware detection & live health check
+│           ├── audioAnalyzer.ts # FFmpeg silencedetect & PCM RMS analysis
+│           └── subtitles.ts  # ASS / SRT / VTT subtitle generation
+├── Dockerfile.worker         # Production FFmpeg + Python worker image
+├── Dockerfile.web            # Production Next.js web image
+├── docker-compose.yml        # Local full-stack Docker Compose setup
 ├── .env.example              # All environment variables documented
 ├── DEPLOYMENT.md             # Full cloud deployment guide
 └── scripts/                  # generate_favicons.js
@@ -109,32 +111,41 @@ pulsecut-ai/
 
 ## ⚡ Local Development
 
+### Prerequisite: Install FFmpeg
+The remote/local media worker requires `ffmpeg` and `ffprobe` on `PATH`:
+- **Windows:** `winget install Gyan.FFmpeg`
+- **macOS:** `brew install ffmpeg`
+- **Ubuntu/Debian:** `sudo apt-get update && sudo apt-get install -y ffmpeg fonts-liberation fonts-dejavu-core`
+
 ```bash
 # 1. Clone the repo
-git clone https://github.com/Code-With-Bitwizards-20/pulsecut-local-ai.git
-cd pulsecut-local-ai
+git clone https://github.com/Code-With-Bitwizards-20/palse-ai.git
+cd palse-ai
 
 # 2. Install dependencies
 npm install
 
 # 3. Copy and configure environment
 cp .env.example .env
-# Edit .env — at minimum set MEDIA_WORKER_URL=http://localhost:8080
+# Edit .env — set MEDIA_WORKER_URL=http://localhost:8080 and a strong WORKER_SECRET
 
-# 4. Start the media worker (requires Docker and FFmpeg installed locally)
-docker build -f services/media-worker/Dockerfile.worker -t pulsecut-worker .
-docker run -p 8080:8080 --env-file .env pulsecut-worker
+# 4. Build packages + worker and start both Next.js (:3000) & Media Worker (:8080)
+npm run dev:all
 
-# 5. Start the Next.js dev server
-npm run dev
-# App is running at http://localhost:3000
+# Verify worker health:
+# http://localhost:3000/api/worker/health -> 200 { status: "healthy", workerReachable: true }
 ```
 
 > [!NOTE]
-> For local development without Docker, install FFmpeg locally and run the worker directly:
+> **Running the worker in Docker locally:**
 > ```bash
-> cd services/media-worker && npm run build && node dist/server.js
+> docker build -f Dockerfile.worker -t palse-worker .
+> docker run -p 8080:8080 -e WORKER_SECRET="your-32-char-secret" -e ALLOWED_ORIGIN="http://localhost:3000" palse-worker
 > ```
+
+> [!IMPORTANT]
+> **YouTube URL Policy (No `yt-dlp` / No Scraping):**
+> Pasting a `youtube.com/watch` or `youtu.be` URL intentionally returns HTTP `422` (`YOUTUBE_DIRECT_STREAM_RESTRICTED`) and launches the **Official YouTube Timestamp Studio** (`youtube-nocookie.com/embed`). PulseCut AI never downloads or scrapes arbitrary YouTube streams. To render downloadable MP4 clips, mark your timestamps in the preview player, click **Upload Original to Render MP4**, and upload your own authorized MP4 file (or pass a public direct HTTPS MP4/WebM URL).
 
 ---
 
@@ -150,16 +161,23 @@ PulseCut AI uses a two-service architecture. See **[DEPLOYMENT.md](DEPLOYMENT.md
 
 **Quick deploy to Vercel (frontend only):**
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Code-With-Bitwizards-20/pulsecut-local-ai)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Code-With-Bitwizards-20/palse-ai)
 
 > [!IMPORTANT]
-> The Vercel deploy alone is not enough — you must also deploy the **media worker** Docker container. Without it, video processing will fail. See [DEPLOYMENT.md](DEPLOYMENT.md) → Step 7.
+> The Vercel deploy alone is not enough — you must also deploy the **media worker** Docker container (`Dockerfile.worker`) on a public HTTPS endpoint. Never use `localhost` for `MEDIA_WORKER_URL` in production. See [DEPLOYMENT.md](DEPLOYMENT.md) → Step 7.
 
-**Key environment variables for Vercel:**
+**Key environment variables for Vercel (server-side only — never expose `WORKER_SECRET` to browser code):**
 ```
-MEDIA_WORKER_URL=https://your-worker.up.railway.app
+MEDIA_WORKER_URL=https://your-worker.example.com
 WORKER_SECRET=your-32-char-random-secret
-NEXT_PUBLIC_APP_URL=https://your-app.vercel.app
+NEXT_PUBLIC_APP_URL=https://palse-ai-by-code-with-bitwizards.vercel.app
+```
+
+**Key environment variables for the Media Worker:**
+```
+PORT=8080
+WORKER_SECRET=your-32-char-random-secret
+ALLOWED_ORIGIN=https://palse-ai-by-code-with-bitwizards.vercel.app
 ```
 
 ---

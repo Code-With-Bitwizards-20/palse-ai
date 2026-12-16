@@ -73,14 +73,49 @@ export let detectedEncoder: HardwareInfo = {
 
 // ─────────────────────────── Internal helpers ──────────────────────────────────
 
+export async function checkFfmpegAvailable(
+  timeoutMs = 3000
+): Promise<{ ok: boolean; version: string; error?: string }> {
+  return new Promise((resolve) => {
+    let output = '';
+    let settled = false;
+    const finish = (res: { ok: boolean; version: string; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn('ffmpeg', ['-version', '-hide_banner'], { windowsHide: true });
+    } catch (err: any) {
+      finish({ ok: false, version: 'missing', error: err?.message || 'Failed to spawn ffmpeg' });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      finish({ ok: false, version: 'timeout', error: 'ffmpeg -version timed out' });
+    }, timeoutMs);
+
+    child.stdout?.on('data', (c: Buffer) => { output += c.toString(); });
+    child.stderr?.on('data', (c: Buffer) => { output += c.toString(); });
+    child.on('error', (err) => finish({ ok: false, version: 'missing', error: err.message }));
+    child.on('close', (code) => {
+      if (code === 0) {
+        const match = output.match(/ffmpeg version ([^\s]+)/);
+        finish({ ok: true, version: match ? match[1] : 'available' });
+      } else {
+        finish({ ok: false, version: 'error', error: `ffmpeg exited with code ${code}` });
+      }
+    });
+  });
+}
+
 async function getFfmpegVersion(): Promise<string> {
-  try {
-    const output = await runCommandText('ffmpeg', ['-version', '-hide_banner']);
-    const match = output.match(/ffmpeg version ([^\s]+)/);
-    return match ? match[1] : 'unknown';
-  } catch {
-    return 'unknown';
-  }
+  const check = await checkFfmpegAvailable(5000);
+  return check.ok ? check.version : 'unknown';
 }
 
 async function testEncoder(encoderName: string): Promise<boolean> {

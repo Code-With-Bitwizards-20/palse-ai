@@ -48,6 +48,13 @@ export async function POST(request: Request) {
     enable60Fps = true,
   } = body;
 
+  if (mode !== 'validate' && mode !== 'enqueue') {
+    return Response.json(
+      { success: false, error: 'Invalid mode. Expected "validate" or "enqueue".', code: 'BAD_REQUEST' },
+      { status: 400 }
+    );
+  }
+
   if (!url || typeof url !== 'string' || !url.trim()) {
     return Response.json(
       { success: false, error: 'Missing or empty field: url', code: 'BAD_REQUEST' },
@@ -55,8 +62,8 @@ export async function POST(request: Request) {
     );
   }
 
-  // Modular source adapter resolution & SSRF validation
-  const validation = await resolveAndValidateSource(url.trim());
+  // Modular source adapter resolution & SSRF validation (never calls worker for rejected URLs)
+  const validation = await resolveAndValidateSource(url.trim(), mode);
 
   if (!validation.allowed) {
     const statusCode = validation.code === 'SSRF_BLOCKED' || validation.code === 'INVALID_URL' ? 400 : 422;
@@ -78,6 +85,8 @@ export async function POST(request: Request) {
     );
   }
 
+  const resolvedUrl = validation.url || url.trim();
+
   // Validate-only mode lets Studio collect multi-duration / aspect / caption settings before queuing
   if (mode === 'validate') {
     return Response.json(
@@ -85,8 +94,8 @@ export async function POST(request: Request) {
         success: true,
         valid: true,
         validatedOnly: true,
-        urlSource: url.trim(),
-        originalName: new URL(url.trim()).pathname.split('/').pop() || 'remote-video.mp4',
+        urlSource: resolvedUrl,
+        originalName: new URL(resolvedUrl).pathname.split('/').pop() || 'remote-video.mp4',
         sizeBytes: validation.sizeBytes ?? undefined,
         contentType: validation.contentType,
         provider: validation.provider,
@@ -98,6 +107,24 @@ export async function POST(request: Request) {
   const worker = resolveWorkerEndpoint();
   if (!worker.url) {
     return workerUnavailableResponse(worker.reason);
+  }
+
+  // Verify worker health before creating DB project or enqueueing a remote job
+  try {
+    const healthRes = await fetch(`${worker.url}/health`, {
+      method: 'GET',
+      headers: buildWorkerHeaders(),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!healthRes.ok) {
+      return workerUnavailableResponse(
+        healthRes.status === 401 || healthRes.status === 403
+          ? 'WORKER_SECRET mismatch between Next.js and media worker.'
+          : 'Remote media worker failed its health check.'
+      );
+    }
+  } catch {
+    return workerUnavailableResponse(worker.reason || 'Remote media worker is offline.');
   }
 
   // Direct media is verified. Persist project record in DB if available.
@@ -142,7 +169,7 @@ export async function POST(request: Request) {
       method: 'POST',
       headers: buildWorkerHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        urlSource: url.trim(),
+        urlSource: resolvedUrl,
         projectId: targetProjectId,
         selectedDurationSeconds: Number(selectedDurationSeconds) || 30,
         clipDurations: Array.isArray(clipDurations) ? clipDurations : undefined,
@@ -156,24 +183,19 @@ export async function POST(request: Request) {
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err: any) {
-    return Response.json(
-      {
-        success: false,
-        error: worker.reason || 'Remote media worker is currently unavailable.',
-        code: 'WORKER_UNAVAILABLE',
-        detail: err.message,
-      },
-      { status: 503 }
-    );
+    return workerUnavailableResponse(worker.reason || err?.message);
   }
 
   if (!workerRes.ok) {
     const errorText = await workerRes.text().catch(() => '');
+    const isAuth = workerRes.status === 401 || workerRes.status === 403;
     return Response.json(
       {
         success: false,
-        error: 'Worker rejected the URL processing job.',
-        code: 'WORKER_ERROR',
+        error: isAuth
+          ? 'Worker authentication failed (check WORKER_SECRET).'
+          : 'Worker rejected the URL processing job.',
+        code: isAuth ? 'UNAUTHORIZED' : 'WORKER_ERROR',
         detail: errorText,
       },
       { status: workerRes.status }
