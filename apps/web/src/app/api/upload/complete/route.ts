@@ -23,11 +23,26 @@ export async function POST(request: Request) {
     );
   }
 
-  const { uploadId, filename, sourceFilePath, projectId, selectedDurationSeconds = 30 } = body;
+  const {
+    uploadId,
+    filename,
+    sourceFilePath,
+    projectId,
+    selectedDurationSeconds = 30,
+    clipDurations,
+    customClips,
+    targetAspectRatio,
+    reframeStrategy,
+    subtitleThemeId,
+    captionStyle,
+    qualityTier,
+    enable60Fps,
+    enableCaptions,
+  } = body;
 
-  if (!uploadId || typeof uploadId !== 'string') {
+  if (!uploadId || typeof uploadId !== 'string' || !sourceFilePath || typeof sourceFilePath !== 'string') {
     return Response.json(
-      { success: false, error: 'Missing uploadId.', code: 'BAD_REQUEST' },
+      { success: false, error: 'Missing required uploadId or sourceFilePath.', code: 'BAD_REQUEST' },
       { status: 400 }
     );
   }
@@ -42,10 +57,19 @@ export async function POST(request: Request) {
       headers: buildWorkerHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         uploadId,
-        sourceFilePath: sourceFilePath || filename,
+        sourceFilePath,
         projectId: projectId || uploadId,
         filename,
         selectedDurationSeconds: Number(selectedDurationSeconds) || 30,
+        clipDurations,
+        customClips,
+        targetAspectRatio,
+        reframeStrategy,
+        subtitleThemeId,
+        captionStyle,
+        qualityTier,
+        enable60Fps,
+        enableCaptions,
       }),
       signal: AbortSignal.timeout(15_000),
     });

@@ -176,18 +176,18 @@ export function Footer() {
               <span className="text-base font-extrabold text-white tracking-tight">
                 Pulse<span className="text-indigo-400">Cut</span>{' '}
                 <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 align-middle">
-                  Cloud AI
+                  Browser AI
                 </span>
               </span>
             </Link>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Turn one long video into viral, scroll-stopping Shorts in seconds. Cloud AI
-              processing — secure remote workers, zero subscriptions, complete
-              data privacy.
+              Turn one long video into viral, scroll-stopping Shorts in seconds. In-browser
+              FFmpeg.wasm processing — zero subscriptions, no server uploads, and
+              full control of your media.
             </p>
             <div className="flex items-center gap-1.5 text-xs text-emerald-400">
               <ShieldCheck className="h-4 w-4 shrink-0" />
-              <span>Private by design — cloud AI, files deleted after 24h</span>
+              <span>Private by design — rendered locally in your browser with FFmpeg.wasm</span>
             </div>
 
             {/* Quick Action Buttons */}
@@ -375,7 +375,7 @@ export function Footer() {
         {/* Bottom Bar: Copyright & Attribution */}
         <div className="border-t border-slate-800/80 pt-6 flex flex-col items-center gap-4 text-center sm:flex-row sm:justify-between sm:text-left">
           <p className="text-[11px] text-slate-400">
-            © {currentYear} PulseCut AI. All rights reserved. Cloud AI Video Studio — Files deleted after 24h.
+            © {currentYear} PulseCut AI. All rights reserved. Browser Video Studio — Local FFmpeg.wasm rendering.
           </p>
 
           {/* Designed & Developed attribution with clickable portfolio link */}

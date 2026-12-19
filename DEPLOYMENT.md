@@ -8,19 +8,19 @@
 ## Architecture Overview
 
 ```
-┌────────────────────────────────────────────────────────────────┐
-│                        USER BROWSER                            │
-│   Next.js App (Vercel)  ──upload──▶  /api/upload (proxy)      │
-│       │                                      │                 │
-│       │◀── SSE progress events ──────────────┤                 │
-│       │◀── download clip ────────────────────┘                 │
-└───────┬────────────────────────────────────────────────────────┘
-        │  HTTPS
-        ▼
+┌────────────────────────────────────────────────────────────────────┐
+│                           USER BROWSER                             │
+│   1. POST /api/upload/init  ──▶ gets short-lived X-Upload-Token    │
+│   2. POST worker/api/upload/direct (streams MP4 directly, >4.5MB)  │
+│   3. GET  /api/jobs/:id/events ◀── SSE progress events             │
+│   4. GET  /api/downloads/:file ◀── Play / download final MP4s      │
+└───────┬──────────────────────────┬─────────────────────────────────┘
+        │ HTTPS (Control/Auth)     │ HTTPS (Direct Media Stream)
+        ▼                          ▼
 ┌───────────────────────┐       ┌──────────────────────────────┐
 │   Vercel (Frontend)   │──────▶│  Media Worker (Docker)       │
 │   Next.js 15 App      │ HTTP  │  Node.js HTTP server :8080   │
-│   /api/* proxy routes │       │  FFmpeg + libass + fonts     │
+│   /api/* control APIs │       │  FFmpeg + FFprobe + libass   │
 └───────────────────────┘       └──────────┬───────────────────┘
                                            │
                       ┌────────────────────┼────────────────────┐
@@ -284,10 +284,10 @@ If `encoderType` is `GPU`, hardware acceleration was detected. If `CPU`, that's 
 - Ensure you're using `Dockerfile.worker` (not a plain Node Dockerfile)
 - The image is based on `node:22-bookworm-slim` with FFmpeg installed via apt
 
-### Upload fails with 413 error
-- Increase `MAX_UPLOAD_SIZE_MB` in your environment
-- On Vercel: add `export const config = { api: { bodyParser: { sizeLimit: '500mb' } } }` to upload route (already included)
-- On nginx: increase `client_max_body_size`
+### Upload fails with 413 / Vercel 4.5 MB limit
+- Vercel Functions cap request bodies at 4.5 MB, so large uploads must **not** proxy through Next.js API routes.
+- Studio automatically calls `POST /api/upload/init` to obtain a short-lived, single-use `X-Upload-Token` and streams the MP4 directly from the browser to `${MEDIA_WORKER_URL}/api/upload/direct` (or `PUBLIC_MEDIA_WORKER_URL` if `MEDIA_WORKER_URL` is an internal hostname).
+- Ensure `ALLOWED_ORIGIN` on the media worker includes your Vercel deployment URL (e.g. `https://palse-ai-by-code-with-bitwizards.vercel.app`) and on nginx/reverse-proxy set `client_max_body_size 512M;` alongside `MAX_UPLOAD_SIZE_MB=500`.
 
 ### SSE events not received (progress bar frozen)
 - Vercel has a 30-second timeout on streaming responses. The worker sends heartbeats every 15s to keep the connection alive.

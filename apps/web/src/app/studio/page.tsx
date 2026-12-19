@@ -4,21 +4,16 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import dynamic from 'next/dynamic';
 import {
   Upload,
-  Sparkles,
   Sliders,
-  Play,
   Download,
-  Cloud,
   FileText,
   AlertTriangle,
   CheckCircle2,
   Trash2,
   Flame,
-  RefreshCw,
   ChevronRight,
   Tv,
   Bot,
-  Scissors,
   Link2,
   ServerCrash,
   RotateCcw,
@@ -28,37 +23,49 @@ import {
   Search,
   Plus,
   XCircle,
-  Package,
   AlignLeft,
   AlignCenter,
   AlignRight,
+  Film,
+  Laptop,
 } from 'lucide-react';
 import {
   calculateClips,
   calculateMultiDurationClips,
+  validateEdlClips,
   type RemainderStrategy,
   type AspectRatioOption,
   type CaptionStyleConfig,
-  type CustomClipSpec,
   type CustomSubtitleCueInput,
   type GeneratedClip,
+  type HookOption,
+  type SocialPostingCopy,
 } from '@shorts/shared';
 import { PLATFORM_PRESETS, type PlatformId } from '@shorts/platform-presets';
 import { SUBTITLE_THEMES, type SubtitleThemeId } from '@shorts/video-config';
 import {
   generateHooks,
   generateLocalShortFilename,
+  generatePlatformMetadata,
   evaluateEngagementPotential,
   type GeneratedHook,
   type EngagementBreakdown,
 } from '@/lib/localAI';
 import { type SubtitleCue, exportToSrt, exportToVtt } from '@/lib/subtitles';
 import { DualSourceDropzone } from '@/features/ingestion/components/DualSourceDropzone';
-import { extractYouTubeVideoId } from '@/features/ingestion/services/url-validator';
+import { extractYouTubeVideoId, validateVideoUrl } from '@/features/ingestion/services/url-validator';
 import type { GamingProfile } from '@/lib/gamingClipper';
 import type { CandidateClip } from '@/lib/highlightDetector';
 import { PhoneFramePreview } from '@/components/PhoneFramePreview';
 import { clientProjectStore } from '@/lib/indexedDBStore';
+import {
+  renderClip,
+  triggerBlobDownload,
+  terminateFfmpegWorker,
+  type BrowserReframeMode,
+  type BrowserResolution,
+} from '@/lib/ffmpegClient';
+import { isAbortError } from '@/lib/corsProxy';
 
 // Lazy-load heavy optional workflows & modals to keep initial Studio load fast
 const YouTubeTimestampStudio = dynamic(
@@ -98,19 +105,9 @@ interface ShortItem {
 }
 
 interface UploadResult {
-  filePath?: string;
   urlSource?: string;
-  jobId?: string;
   originalName?: string;
   sizeBytes?: number;
-}
-
-interface WorkerHealthState {
-  checked: boolean;
-  reachable: boolean;
-  encoderType?: 'GPU' | 'CPU';
-  encoderName?: string;
-  message?: string;
 }
 
 type StudioPhase = 'source' | 'options' | 'processing' | 'results';
@@ -118,31 +115,23 @@ type SourceTab = 'upload' | 'url';
 
 const ALL_DURATIONS = [15, 30, 45, 60, 90] as const;
 const FONT_CHOICES = ['Inter', 'Impact', 'Montserrat', 'Arial Black', 'Georgia', 'Rubik'] as const;
+const CORS_PROXY_STORAGE_KEY = 'pulsecut:corsProxy';
 
 export default function StudioPage() {
   const [phase, setPhase] = useState<StudioPhase>('source');
   const [sourceTab, setSourceTab] = useState<SourceTab>('upload');
 
-  // ── Worker Health (Passive Honest Telemetry) ──
-  const [workerHealth, setWorkerHealth] = useState<WorkerHealthState>({
-    checked: false,
-    reachable: false,
-  });
-
-  // ── Upload / URL State ──
+  // ── Source / URL State ──
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
   const [urlImportValue, setUrlImportValue] = useState('');
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [corsProxy, setCorsProxy] = useState('');
 
-  // ── Job Execution State ──
-  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  // ── Browser Render State ──
   const [completedClips, setCompletedClips] = useState<GeneratedClip[]>([]);
   const [jobStatus, setJobStatus] = useState<string>('');
   const [jobStage, setJobStage] = useState<string>('');
   const [jobPercent, setJobPercent] = useState<number>(0);
   const [clipPercent, setClipPercent] = useState<number | undefined>(undefined);
-  const [transcriptionEngine, setTranscriptionEngine] = useState<string>('');
   const [workerError, setWorkerError] = useState<string | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
 
@@ -160,7 +149,9 @@ export default function StudioPage() {
   const [selectedDurations, setSelectedDurations] = useState<number[]>([15, 30, 60]);
   const [clipDuration, setClipDuration] = useState<number>(30);
   const [startOffsetSeconds, setStartOffsetSeconds] = useState<number>(0);
-  const [customRanges, setCustomRanges] = useState<Array<{ startTime: number; endTime: number; title: string }>>([
+  const [customRanges, setCustomRanges] = useState<
+    Array<{ startTime: number; endTime: number; title: string; notes?: string }>
+  >([
     { startTime: 0, endTime: 30, title: 'Opening Highlight' },
   ]);
   const [remainderStrategy, setRemainderStrategy] = useState<RemainderStrategy>('ignore');
@@ -171,7 +162,7 @@ export default function StudioPage() {
   const [selectedPlatform, setSelectedPlatform] = useState<PlatformId>('universal');
   const [reframeStrategy, setReframeStrategy] = useState<ReframeStrategy>('AI Smart');
   const [cropCenterX, setCropCenterX] = useState<number>(50);
-  const [resolutionTier, setResolutionTier] = useState<'1080p' | '2k' | '4k'>('1080p');
+  const [resolutionTier, setResolutionTier] = useState<BrowserResolution>('720p');
   const [enable60Fps, setEnable60Fps] = useState<boolean>(true);
   const [subtitleThemeId, setSubtitleThemeId] = useState<SubtitleThemeId>('bold-creator');
   const [enableCaptions, setEnableCaptions] = useState<boolean>(true);
@@ -217,11 +208,11 @@ export default function StudioPage() {
       }));
     }
     return [
-      { id: 'prev-1', startTime: 0, endTime: 4, text: 'Captions will auto-generate via remote ASR / acoustic sync' },
+      { id: 'prev-1', startTime: 0, endTime: 4, text: 'Type caption lines below to burn them into the MP4' },
     ];
   }, [parsedCustomCues]);
 
-  // ── Clip Plan (Metadata preview prior to remote render) ──
+  // ── Clip Plan (Metadata preview prior to in-browser render) ──
   const [shorts, setShorts] = useState<ShortItem[]>([]);
   const [activeShortIndex, setActiveShortIndex] = useState<number>(0);
 
@@ -241,8 +232,9 @@ export default function StudioPage() {
   const [youtubePreviewId, setYoutubePreviewId] = useState<string | null>(null);
   const [youtubeMetadata, setYoutubeMetadata] = useState<{ title?: string; author?: string; url?: string } | null>(null);
   const [pendingEdlClips, setPendingEdlClips] = useState<
-    Array<{ startTime: number; endTime: number; title: string }>
+    Array<{ startTime: number; endTime: number; title: string; notes?: string }>
   >([]);
+  const [pendingEdlVideoId, setPendingEdlVideoId] = useState<string | null>(null);
 
   // ── Modals & Inline Rename ──
   const [isFindMomentsOpen, setIsFindMomentsOpen] = useState(false);
@@ -253,31 +245,33 @@ export default function StudioPage() {
   // ── Result per-card safe zones ──
   const [cardSafeZones, setCardSafeZones] = useState<Record<number, PlatformId | 'none'>>({});
 
-  const sseRef = useRef<EventSource | null>(null);
+  const renderAbortRef = useRef<AbortController | null>(null);
+  const renderedBlobsRef = useRef<Map<string, Blob>>(new Map());
 
-  // Check remote worker health passively on load
-  const checkWorkerHealth = useCallback(async () => {
+  // Restore optional CORS proxy from localStorage (used only for remote URL fetching).
+  useEffect(() => {
     try {
-      const res = await fetch('/api/worker/health');
-      const data = await res.json().catch(() => ({}));
-      setWorkerHealth({
-        checked: true,
-        reachable: Boolean(data.workerReachable),
-        encoderType: data.hardware?.encoderType,
-        encoderName: data.hardware?.encoderName,
-        message: data.message,
-      });
+      const saved = window.localStorage.getItem(CORS_PROXY_STORAGE_KEY);
+      if (saved) setCorsProxy(saved);
     } catch {
-      setWorkerHealth({ checked: true, reachable: false, message: 'Unable to check worker status.' });
+      // ignore
     }
   }, []);
 
   useEffect(() => {
-    checkWorkerHealth();
-  }, [checkWorkerHealth]);
+    try {
+      if (corsProxy.trim()) {
+        window.localStorage.setItem(CORS_PROXY_STORAGE_KEY, corsProxy.trim());
+      } else {
+        window.localStorage.removeItem(CORS_PROXY_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, [corsProxy]);
 
   // Honor ?youtubeId=... or ?video=... deep-links directly in Official Timestamp Studio
-  // without calling /api/upload/url or touching the media worker.
+  // and restore any IndexedDB-persisted EDL clips without leaving the browser.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -285,8 +279,21 @@ export default function StudioPage() {
     if (paramId && /^[a-zA-Z0-9_-]{11}$/.test(paramId.trim())) {
       const id = paramId.trim();
       setYoutubePreviewId(id);
+      setPendingEdlVideoId(id);
       setYoutubeMetadata({ url: `https://www.youtube.com/watch?v=${id}` });
       setSourceTab('url');
+      clientProjectStore.getYouTubeEdl(id).then((saved) => {
+        if (saved && Array.isArray(saved.clips) && saved.clips.length > 0) {
+          setPendingEdlClips(
+            saved.clips.map((c) => ({
+              startTime: c.startTime,
+              endTime: c.endTime,
+              title: c.title,
+              notes: c.notes,
+            }))
+          );
+        }
+      });
     }
   }, []);
 
@@ -297,9 +304,11 @@ export default function StudioPage() {
     };
   }, [localPreviewUrl]);
 
+  // Stop any active browser render and revoke generated blob URLs on unmount.
   useEffect(() => {
     return () => {
-      sseRef.current?.close();
+      renderAbortRef.current?.abort();
+      renderedBlobsRef.current.clear();
     };
   }, []);
 
@@ -383,6 +392,11 @@ export default function StudioPage() {
     });
   };
 
+  const customEdlValidation = useMemo(() => {
+    if (batchMode !== 'custom-ranges') return null;
+    return validateEdlClips(customRanges, videoDuration);
+  }, [batchMode, customRanges, videoDuration]);
+
   // Compute clip preview plan cleanly from duration + mode
   useEffect(() => {
     if (videoDuration <= 0) return;
@@ -392,15 +406,14 @@ export default function StudioPage() {
       if (batchMode === 'multi-duration') {
         boundaries = calculateMultiDurationClips(videoDuration, selectedDurations, startOffsetSeconds);
       } else if (batchMode === 'custom-ranges') {
-        boundaries = customRanges
-          .filter((r) => r.endTime > r.startTime)
-          .map((r, i) => ({
-            index: i + 1,
-            startTime: Math.max(0, r.startTime),
-            endTime: Math.min(videoDuration, r.endTime),
-            duration: Math.round((Math.min(videoDuration, r.endTime) - Math.max(0, r.startTime)) * 10) / 10,
-            label: r.title || `Custom Clip #${i + 1}`,
-          }));
+        // Preserve exact EDL timestamps (never silently truncate/move invalid ranges)
+        boundaries = customRanges.map((r, i) => ({
+          index: i + 1,
+          startTime: Number(r.startTime) || 0,
+          endTime: Number(r.endTime) || 0,
+          duration: Math.max(0, Math.round(((Number(r.endTime) || 0) - (Number(r.startTime) || 0)) * 100) / 100),
+          label: r.title || `Custom Clip #${i + 1}`,
+        }));
       } else {
         const res = calculateClips(videoDuration, clipDuration, remainderStrategy);
         boundaries = res.clips;
@@ -411,11 +424,11 @@ export default function StudioPage() {
           clip.label ||
           (clippingMode === 'gaming-clipping'
             ? `${gamingProfile} Cut #${clip.index}`
-            : `Cloud Clip #${clip.index} (${Math.round(clip.duration)}s)`);
+            : `Clip #${clip.index} (${Math.round(clip.duration)}s)`);
         const pacing =
           clippingMode === 'gaming-clipping'
-            ? `${gamingProfile} framing processed remotely via FFmpeg.`
-            : `Rendered remotely at ${targetAspectRatio} with positioned captions.`;
+            ? `${gamingProfile} framing processed in-browser via FFmpeg.wasm.`
+            : `Rendered in-browser at ${targetAspectRatio} with positioned captions.`;
 
         const contextText = `Clip ${clip.index}: ${clip.startTime}s to ${clip.endTime}s.`;
         const hooks = generateHooks(contextText, topic);
@@ -496,379 +509,596 @@ export default function StudioPage() {
     enable60Fps,
   ]);
 
-  // ─── Local File Upload to Remote Worker ──────────────────────────────────
-  const handleFileSelected = useCallback(async (file: File) => {
-    setVideoFile(file);
-    setWorkerError(null);
-    setSourceNotice(null);
-    setIsUploading(true);
-    setUploadProgress(0);
-
-    // Lightweight HTML5 video metadata probe + preview object URL (ZERO local rendering/decoding)
-    const objUrl = URL.createObjectURL(file);
-    setLocalPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return objUrl;
+  const revokeClipBlobUrls = useCallback((clip: GeneratedClip) => {
+    [clip.previewVideoUrl, clip.srtUrl, clip.vttUrl].forEach((url) => {
+      if (url && url.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore
+        }
+      }
     });
+  }, []);
 
-    let detectedDur = 120;
-    const vid = document.createElement('video');
-    vid.preload = 'metadata';
-    vid.src = objUrl;
-    await new Promise<void>((res) => {
-      vid.onloadedmetadata = () => {
-        detectedDur = vid.duration && Number.isFinite(vid.duration) ? vid.duration : 120;
-        setVideoDuration(detectedDur);
-        setVideoWidth(vid.videoWidth || 1920);
-        setVideoHeight(vid.videoHeight || 1080);
-        res();
-      };
-      vid.onerror = () => res();
-      setTimeout(res, 3000);
-    });
-
-    try {
-      const form = new FormData();
-      form.append('file', file);
-
-      const xhr = new XMLHttpRequest();
-      xhr.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable) setUploadProgress(Math.round((e.loaded / e.total) * 100));
-      });
-
-      const result = await new Promise<UploadResult>((resolve, reject) => {
-        xhr.open('POST', '/api/upload');
-        xhr.onload = () => {
-          const parsed = (() => {
-            try { return JSON.parse(xhr.responseText); } catch { return {}; }
-          })();
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(parsed);
-          } else {
-            if (xhr.status === 503) {
-              setWorkerHealth({
-                checked: true,
-                reachable: false,
-                message: parsed.message || parsed.error || 'Worker unavailable.',
-              });
-            }
-            reject(new Error(parsed.message || parsed.error || `Upload failed (${xhr.status} ${xhr.statusText})`));
-          }
-        };
-        xhr.onerror = () => reject(new Error('Network error during upload to remote cloud worker.'));
-        xhr.send(form);
-      });
-
-      if (pendingEdlClips.length > 0) {
-        const mapped = pendingEdlClips
-          .map((c) => ({
-            startTime: Math.max(0, Math.min(detectedDur - 0.5, c.startTime)),
-            endTime: Math.max(1, Math.min(detectedDur, c.endTime)),
+  // ─── Apply persisted YouTube EDL to Custom Ranges ──
+  const applyPendingEdlToPlan = useCallback(
+    async (authoritativeDur: number) => {
+      let edlToApply = pendingEdlClips;
+      if (edlToApply.length === 0 && pendingEdlVideoId) {
+        const persisted = await clientProjectStore.getYouTubeEdl(pendingEdlVideoId);
+        if (persisted?.clips?.length) {
+          edlToApply = persisted.clips.map((c) => ({
+            startTime: c.startTime,
+            endTime: c.endTime,
             title: c.title,
-          }))
-          .filter((c) => c.endTime > c.startTime);
-        if (mapped.length > 0) {
-          setCustomRanges(mapped);
-          setBatchMode('custom-ranges');
+            notes: c.notes,
+          }));
         }
-        setPendingEdlClips([]);
       }
 
-      setUploadResult(result);
-      setPhase('options');
-    } catch (err: any) {
-      setWorkerError(err?.message || 'Upload failed. Verify your remote media worker is running.');
-    } finally {
-      setIsUploading(false);
-    }
-  }, [pendingEdlClips]);
+      if (edlToApply.length > 0) {
+        const exactEdl = edlToApply.map((c) => ({
+          startTime: c.startTime,
+          endTime: c.endTime,
+          title: c.title,
+          notes: c.notes,
+        }));
+        setCustomRanges(exactEdl);
+        setBatchMode('custom-ranges');
 
-  // ─── URL Import Handler (Bypass API for YouTube; validate-200 for Direct URL) ──
-  const handleUrlImport = useCallback(async (overrideUrl?: string) => {
-    const trimmed = (overrideUrl ?? urlImportValue).trim();
-    if (!trimmed) return;
-    if (overrideUrl) setUrlImportValue(trimmed);
-    setWorkerError(null);
-    setSourceNotice(null);
-
-    // Client-side YouTube detection: open Official Timestamp Studio directly with zero 422
-    // and zero dependency on the media worker.
-    const ytId = extractYouTubeVideoId(trimmed);
-    if (ytId) {
-      setYoutubePreviewId(ytId);
-      setYoutubeMetadata({ url: trimmed });
-      setSourceTab('url');
-      if (typeof window !== 'undefined') {
-        const nextUrl = new URL(window.location.href);
-        nextUrl.searchParams.set('youtubeId', ytId);
-        window.history.replaceState({}, '', nextUrl.toString());
+        const edlCheck = validateEdlClips(exactEdl, authoritativeDur);
+        if (!edlCheck.valid) {
+          setWorkerError(
+            `EDL validation failed against media duration (${authoritativeDur.toFixed(2)}s): ${edlCheck.errors
+              .map((e) => e.reason)
+              .join(' ')} Edit the Custom Times below or choose the full-length video.`
+          );
+        }
       }
-      return;
-    }
+    },
+    [pendingEdlClips, pendingEdlVideoId]
+  );
 
-    setIsUploading(true);
+  const probeVideoMetadata = useCallback(
+    async (src: string): Promise<{ duration: number; width?: number; height?: number }> => {
+      return new Promise((resolve) => {
+        if (typeof document === 'undefined') {
+          resolve({ duration: 0 });
+          return;
+        }
+        const vid = document.createElement('video');
+        vid.preload = 'metadata';
+        vid.muted = true;
+        let settled = false;
+        const finish = (result: { duration: number; width?: number; height?: number }) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          vid.removeAttribute('src');
+          try {
+            vid.load();
+          } catch {
+            // ignore cleanup errors
+          }
+          resolve(result);
+        };
+        const timer = setTimeout(() => finish({ duration: 0 }), 4000);
+        vid.onloadedmetadata = () => {
+          const duration = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+          finish({
+            duration,
+            width: vid.videoWidth || undefined,
+            height: vid.videoHeight || undefined,
+          });
+        };
+        vid.onerror = () => finish({ duration: 0 });
+        vid.src = src;
+      });
+    },
+    []
+  );
 
-    try {
-      const res = await fetch('/api/upload/url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: trimmed, mode: 'validate' }),
+  // ─── Local File Selection (100% browser-side, nothing uploaded) ──
+  const handleFileSelected = useCallback(
+    async (file: File) => {
+      setVideoFile(file);
+      setWorkerError(null);
+      setSourceNotice(null);
+      setCompletedClips([]);
+      renderedBlobsRef.current.clear();
+      setIsCancelling(false);
+      setJobStatus('');
+      setJobStage('');
+      setJobPercent(0);
+      setClipPercent(undefined);
+
+      const objUrl = URL.createObjectURL(file);
+      setLocalPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return objUrl;
       });
 
-      const data = await res.json().catch(() => ({}));
+      const meta = await probeVideoMetadata(objUrl);
+      const authoritativeDur = meta.duration > 0 ? meta.duration : videoDuration > 0 ? videoDuration : 120;
+      setVideoDuration(authoritativeDur);
+      if (meta.width) setVideoWidth(meta.width);
+      if (meta.height) setVideoHeight(meta.height);
 
-      // mode: 'validate' returns HTTP 200 with allowed: false for restricted/invalid URLs
-      if (data.allowed === false) {
-        if (data.code === 'YOUTUBE_DIRECT_STREAM_RESTRICTED' || data.provider === 'youtube') {
-          if (data.videoId) {
-            setYoutubePreviewId(data.videoId);
-            setYoutubeMetadata({ title: data.title, author: data.author, url: trimmed });
-            setSourceTab('url');
-            return;
-          }
-          setSourceNotice({
-            type: 'youtube',
-            title: 'YouTube link import uses Official Timestamp Studio',
-            message:
-              'YouTube URLs can be used for timestamp previews only; download your original MP4 from YouTube Studio and click Upload Original File to process on the cloud worker.',
-            guidance: data.guidance,
-            code: data.code,
-            videoId: data.videoId,
-            videoTitle: data.title,
-            author: data.author,
-            thumbnailUrl: data.thumbnailUrl,
-            url: trimmed,
-          });
-          setSourceTab('url');
-          return;
+      await applyPendingEdlToPlan(authoritativeDur);
+      setUploadResult({ originalName: file.name, sizeBytes: file.size });
+      setPhase('options');
+    },
+    [applyPendingEdlToPlan, probeVideoMetadata, videoDuration]
+  );
+
+  // ─── URL Import (client-side only: direct media URLs or YouTube preview) ──
+  const handleUrlImport = useCallback(
+    async (overrideUrl?: string) => {
+      const trimmed = (overrideUrl ?? urlImportValue).trim();
+      if (!trimmed) return;
+      if (overrideUrl) setUrlImportValue(trimmed);
+      setWorkerError(null);
+      setSourceNotice(null);
+
+      const ytId = extractYouTubeVideoId(trimmed);
+      if (ytId) {
+        setYoutubePreviewId(ytId);
+        setPendingEdlVideoId(ytId);
+        setYoutubeMetadata({ url: trimmed });
+        setSourceTab('url');
+        if (typeof window !== 'undefined') {
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.set('youtubeId', ytId);
+          window.history.replaceState({}, '', nextUrl.toString());
         }
-
-        if (data.code === 'SSRF_BLOCKED' || data.code === 'INVALID_URL') {
-          setSourceNotice({
-            type: 'error',
-            title: 'Invalid or blocked video URL',
-            message: data.error || data.message || 'Please enter a valid public HTTPS video URL.',
-            url: trimmed,
-          });
-          return;
-        }
-
-        setSourceNotice({
-          type: data.provider || 'unsupported',
-          title: `${data.provider ? String(data.provider).toUpperCase() : 'Source'} URL cannot be imported`,
-          message: data.message || 'Direct downloading is restricted or unsupported for this URL.',
-          guidance: data.guidance,
-          code: data.code,
-          url: trimmed,
-        });
         return;
       }
 
-      if (!res.ok) {
-        if (res.status === 503) {
-          setWorkerHealth({
-            checked: true,
-            reachable: false,
-            message: data.message || data.error || 'Cloud processing is temporarily unavailable.',
-          });
-          setWorkerError(data.message || data.error || 'Cloud processing is temporarily unavailable.');
-          return;
-        }
-
+      const validation = validateVideoUrl(trimmed);
+      if (!validation.isValid) {
         setSourceNotice({
           type: 'error',
-          title: 'Source import error',
-          message: data.message || data.error || `Import failed with status ${res.status}.`,
+          title: 'Invalid or blocked video URL',
+          message: validation.errorMessage || 'Please enter a valid public HTTPS video URL.',
           url: trimmed,
         });
         return;
       }
 
-      // Direct media URL validated: proceed cleanly to Options phase
+      if (!validation.isDirectMedia && validation.platform !== 'unknown') {
+        const noticeType =
+          validation.platform === 'youtube'
+            ? 'youtube'
+            : validation.platform === 'twitch'
+              ? 'twitch'
+              : validation.platform === 'vimeo'
+                ? 'vimeo'
+                : 'unsupported';
+        const label =
+          validation.platform === 'x-twitter'
+            ? 'X / Twitter'
+            : validation.platform.charAt(0).toUpperCase() + validation.platform.slice(1);
+        setSourceNotice({
+          type: noticeType,
+          title: `${label} links cannot be fetched directly in your browser`,
+          message:
+            validation.helpMessage ||
+            'Use a direct MP4/WebM/MOV URL or upload the video file directly.',
+          guidance: validation.officialExportInstructions?.length
+            ? validation.officialExportInstructions
+                .map((step, index) => `${index + 1}) ${step}`)
+                .join(' ')
+            : undefined,
+          url: trimmed,
+        });
+        return;
+      }
+
+      setVideoFile(null);
       setLocalPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
       });
-      setUploadResult({
-        urlSource: data.urlSource || trimmed,
-        originalName: data.originalName || 'Remote Video URL',
-        sizeBytes: data.sizeBytes,
-      });
-      setPhase('options');
-    } catch (err: any) {
-      setWorkerError(err?.message || 'Network error validating URL.');
-    } finally {
-      setIsUploading(false);
-    }
-  }, [urlImportValue]);
+      setCompletedClips([]);
+      renderedBlobsRef.current.clear();
+      setIsCancelling(false);
+      setJobStatus('');
+      setJobStage('');
+      setJobPercent(0);
+      setClipPercent(undefined);
 
-  // ─── SSE Job Telemetry Connection ────────────────────────────────────────
-  const connectSSE = useCallback((jobId: string) => {
-    if (sseRef.current) { sseRef.current.close(); sseRef.current = null; }
+      const meta = await probeVideoMetadata(trimmed);
+      const authoritativeDur = meta.duration > 0 ? meta.duration : videoDuration > 0 ? videoDuration : 120;
+      setVideoDuration(authoritativeDur);
+      if (meta.width) setVideoWidth(meta.width);
+      if (meta.height) setVideoHeight(meta.height);
 
-    const es = new EventSource(`/api/jobs/${jobId}/events`);
-    sseRef.current = es;
-
-    es.onmessage = (e) => {
+      let originalName = 'Remote Video';
       try {
-        const event = JSON.parse(e.data);
-        setJobStatus(event.status || '');
-        setJobStage(event.stageLabel || event.stage || '');
-        setJobPercent(event.percent ?? 0);
-        if (event.clipPercent !== undefined) setClipPercent(event.clipPercent);
-        if (event.transcriptionEngine) setTranscriptionEngine(event.transcriptionEngine);
-
-        if (event.status === 'COMPLETED') {
-          if (Array.isArray(event.clips) && event.clips.length > 0) {
-            setCompletedClips(event.clips);
-            setPhase('results');
-          } else {
-            fetch(`/api/jobs/${jobId}`)
-              .then((r) => r.json())
-              .then((d) => {
-                if (Array.isArray(d.clips)) setCompletedClips(d.clips);
-                setPhase('results');
-              })
-              .catch(() => setPhase('results'));
-          }
-          es.close();
-          sseRef.current = null;
-        } else if (event.status === 'FAILED' || event.status === 'CANCELLED') {
-          setWorkerError(event.error || event.stageLabel || `Job ${event.status.toLowerCase()}.`);
-          es.close();
-          sseRef.current = null;
-        }
+        const pathname = new URL(trimmed).pathname;
+        const last = pathname.split('/').filter(Boolean).pop();
+        if (last) originalName = decodeURIComponent(last);
       } catch {
-        // Ignore parse glitches
+        // keep default name
       }
-    };
 
-    es.onerror = () => {
-      fetch(`/api/jobs/${jobId}`)
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.status === 'COMPLETED') {
-            if (Array.isArray(d.clips)) setCompletedClips(d.clips);
-            setPhase('results');
-          } else if (d.status === 'FAILED' || d.status === 'CANCELLED') {
-            setWorkerError(d.error || `Job ${d.status?.toLowerCase() || 'failed'}.`);
-          }
-        })
-        .catch(() => setWorkerError('Connection lost to cloud worker. Check worker status and try reconnecting.'));
-      es.close();
-      sseRef.current = null;
-    };
-  }, []);
+      await applyPendingEdlToPlan(authoritativeDur);
+      setUploadResult({ urlSource: trimmed, originalName });
+      setPhase('options');
+    },
+    [urlImportValue, applyPendingEdlToPlan, probeVideoMetadata, videoDuration]
+  );
 
-  // ─── Submit Batch Job to Remote Worker ───────────────────────────────────
-  const submitJob = useCallback(async () => {
-    if (!uploadResult) return;
+  // ─── GeneratedClip metadata builder (100% local) ──
+  const buildGeneratedClip = useCallback(
+    (params: {
+      short: ShortItem;
+      projectId: string;
+      mp4Url: string;
+      srtUrl?: string;
+      vttUrl?: string;
+      cues: CustomSubtitleCueInput[];
+      aspectRatio: AspectRatioOption;
+      reframeStrategy: string;
+      cropCenterX: number;
+      subtitleThemeId: string;
+      captionStyle?: CaptionStyleConfig;
+    }): GeneratedClip => {
+      const {
+        short,
+        projectId,
+        mp4Url,
+        srtUrl,
+        vttUrl,
+        cues,
+        aspectRatio,
+        reframeStrategy,
+        cropCenterX,
+        subtitleThemeId,
+        captionStyle,
+      } = params;
+
+      const hookTypes: Record<string, HookOption['type']> = {
+        Question: 'question',
+        Curiosity: 'curiosity',
+        Problem: 'problem-solution',
+        Surprise: 'surprise',
+        Educational: 'educational',
+        Story: 'story',
+        'Bold Statement': 'bold-statement',
+        Contrarian: 'contrarian',
+        Mistake: 'problem-solution',
+        Warning: 'bold-statement',
+        Result: 'bold-statement',
+        'Before/After': 'contrarian',
+      };
+      const toHookOption = (hook: GeneratedHook, fallbackIndex: number): HookOption => ({
+        id: hook.id || `hook-${fallbackIndex}`,
+        type: hookTypes[hook.category] || 'curiosity',
+        text: hook.text,
+        spokenSnippet: hook.subtext,
+        rationale: hook.subtext || `Generated from clip context (${hook.category}).`,
+      });
+
+      const contextText = `Clip ${short.index}: ${short.startTime}s to ${short.endTime}s. ${short.topic}`;
+      const alternativeHooks = generateHooks(contextText, short.topic)
+        .slice(1)
+        .map(toHookOption);
+      const platformIds = Object.keys(PLATFORM_PRESETS) as PlatformId[];
+      const socialMetadata = platformIds.reduce((acc, platform) => {
+        const meta = generatePlatformMetadata(contextText, platform, short.index, short.duration);
+        acc[platform] = {
+          platform,
+          title: meta.title,
+          caption: meta.caption,
+          description: meta.description,
+          hashtags: meta.hashtags,
+          cta: meta.callToAction,
+          thumbnailText: meta.coverText,
+          suggestedCoverTimestamp: short.startTime,
+        } satisfies SocialPostingCopy;
+        return acc;
+      }, {} as Record<PlatformId, SocialPostingCopy>);
+
+      const transcriptSegments = cues
+        .map((cue, idx) => ({
+          id: `seg-${short.index}-${idx}`,
+          start: Math.max(0, Math.min(short.duration, cue.start - short.startTime)),
+          end: Math.max(0, Math.min(short.duration, cue.end - short.startTime)),
+          text: cue.text,
+          words: [],
+        }))
+        .filter((seg) => seg.end > seg.start);
+
+      return {
+        id: `${projectId}-clip-${short.index}`,
+        projectId,
+        clipIndex: short.index,
+        startTime: short.startTime,
+        endTime: short.endTime,
+        duration: short.duration,
+        aspectRatio,
+        status: 'READY',
+        mainTopic: short.topic,
+        summary: `${Math.round(short.duration)}s clip (${short.startTime.toFixed(1)}s–${short.endTime.toFixed(1)}s) — ${short.hook.text}`,
+        engagementPotential: short.score ?? short.engagement.score,
+        engagementRationale: short.engagement.pacingNote,
+        selectedHook: toHookOption(short.hook, 0),
+        alternativeHooks,
+        transcriptSegments,
+        subtitleThemeId,
+        captionStyle,
+        reframeStrategy,
+        cropTimeline: [
+          {
+            timestamp: 0,
+            centerXPercent: cropCenterX,
+            centerYPercent: 50,
+            scale: 1,
+          },
+        ],
+        socialMetadata,
+        cleanFilename: short.filename,
+        detailedFilename: short.filename,
+        mp4File: short.filename,
+        renders: {},
+        previewVideoUrl: mp4Url,
+        srtUrl,
+        vttUrl,
+      };
+    },
+    []
+  );
+
+  // ─── Render All Planned Clips in the Browser (FFmpeg.wasm) ───────────────
+  const startBrowserRender = useCallback(async () => {
+    const source: Blob | File | string | null = videoFile || uploadResult?.urlSource || null;
+    if (!source) {
+      setWorkerError('No source media is loaded. Choose a video file or direct media URL first.');
+      return;
+    }
+    if (shorts.length === 0) {
+      setWorkerError('No clips are planned. Adjust your clip settings first.');
+      return;
+    }
+
+    if (batchMode === 'custom-ranges') {
+      const edlCheck = validateEdlClips(customRanges, videoDuration);
+      if (!edlCheck.valid) {
+        setWorkerError(
+          `Fix EDL timestamp range errors before rendering: ${edlCheck.errors.map((e) => e.reason).join(' ')}`
+        );
+        return;
+      }
+    }
+
     setWorkerError(null);
+    setIsCancelling(false);
+    completedClips.forEach(revokeClipBlobUrls);
+    renderedBlobsRef.current.clear();
+    setCompletedClips([]);
     setJobPercent(0);
-    setClipPercent(undefined);
-    setJobStage('Dispatching job to remote cloud worker...');
-    setJobStatus('QUEUED');
+    setClipPercent(0);
+    setJobStatus('RENDERING');
+    setJobStage('Loading FFmpeg.wasm in your browser (first run downloads ~30 MB core from CDN)...');
+    setPhase('processing');
+
+    const controller = new AbortController();
+    renderAbortRef.current = controller;
+    const projectId = `browser_${Date.now()}`;
+    const results: GeneratedClip[] = [];
 
     try {
-      const customClipsPayload: CustomClipSpec[] | undefined =
-        batchMode === 'custom-ranges'
-          ? shorts.map((s) => ({
-              clipIndex: s.index,
-              startTime: s.startTime,
-              endTime: s.endTime,
-              title: s.topic,
-              hookText: s.hook.text,
-              aspectRatio: targetAspectRatio,
-              reframeStrategy,
-              cropCenterX,
-              subtitleThemeId,
-              captionStyle,
-            }))
-          : undefined;
+      for (let i = 0; i < shorts.length; i += 1) {
+        if (controller.signal.aborted) {
+          throw new DOMException('Render cancelled.', 'AbortError');
+        }
+        const short = shorts[i];
+        setJobStage(`Rendering clip ${i + 1} of ${shorts.length}: ${short.topic}`);
 
-      const res = await fetch('/api/jobs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sourceFilePath: uploadResult.filePath,
-          urlSource: uploadResult.urlSource,
-          projectId: crypto.randomUUID(),
-          selectedDurationSeconds: clipDuration,
-          clipDurations: batchMode === 'multi-duration' ? selectedDurations : undefined,
-          startOffsetSeconds: batchMode === 'multi-duration' ? startOffsetSeconds : 0,
-          customClips: customClipsPayload,
-          remainderStrategy,
-          targetAspectRatio,
+        const clipCues = enableCaptions
+          ? parsedCustomCues.filter((cue) => cue.end > short.startTime && cue.start < short.endTime)
+          : [];
+        const relativeCues: CustomSubtitleCueInput[] = clipCues.map((cue) => ({
+          start: Math.max(0, cue.start - short.startTime),
+          end: Math.min(short.duration, cue.end - short.startTime),
+          text: cue.text,
+        }));
+        const reframeMode: BrowserReframeMode = reframeStrategy === 'Fit + Blur' ? 'fit-blur' : 'crop';
+
+        const blob = await renderClip({
+          source,
+          start: short.startTime,
+          end: short.endTime,
+          aspectRatio: targetAspectRatio,
+          resolution: resolutionTier,
+          reframe: reframeMode,
+          cropCenterX,
+          fps: enable60Fps ? 60 : 30,
+          captions: clipCues.map((cue) => ({ start: cue.start, end: cue.end, text: cue.text })),
+          captionStyle: enableCaptions ? captionStyle : undefined,
+          corsProxy: corsProxy.trim() || undefined,
+          signal: controller.signal,
+          onProgress: (clipProgress, stage) => {
+            const clamped = Math.max(0, Math.min(1, clipProgress));
+            setClipPercent(Math.round(clamped * 100));
+            setJobPercent(Math.round(((i + clamped) / shorts.length) * 100));
+            if (stage) setJobStage(stage);
+          },
+        });
+
+        const mp4Url = URL.createObjectURL(blob);
+        const subtitleCues: SubtitleCue[] = relativeCues.map((cue, idx) => ({
+          id: `cue-${idx}`,
+          startTime: cue.start,
+          endTime: cue.end,
+          text: cue.text,
+        }));
+        const srtUrl =
+          subtitleCues.length > 0
+            ? URL.createObjectURL(new Blob([exportToSrt(subtitleCues)], { type: 'text/plain' }))
+            : undefined;
+        const vttUrl =
+          subtitleCues.length > 0
+            ? URL.createObjectURL(new Blob([exportToVtt(subtitleCues)], { type: 'text/plain' }))
+            : undefined;
+
+        const clip = buildGeneratedClip({
+          short,
+          projectId,
+          mp4Url,
+          srtUrl,
+          vttUrl,
+          cues: clipCues,
+          aspectRatio: targetAspectRatio,
           reframeStrategy,
           cropCenterX,
           subtitleThemeId,
-          captionStyle,
-          subtitlesOverride: parsedCustomCues.length > 0 ? parsedCustomCues : undefined,
-          qualityTier: resolutionTier,
-          enable60Fps,
-          enableCaptions,
-          clippingMode,
-        }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 503) {
-        setWorkerHealth({
-          checked: true,
-          reachable: false,
-          message: data.message || data.error || 'Remote cloud worker is offline.',
+          captionStyle: enableCaptions ? captionStyle : undefined,
         });
+        renderedBlobsRef.current.set(clip.id, blob);
+        results.push(clip);
+        setCompletedClips([...results]);
+        setJobPercent(Math.round(((i + 1) / shorts.length) * 100));
       }
-      if (!res.ok || !data.jobId) {
-        setWorkerError(data.message || data.error || `Failed to start job (HTTP ${res.status}).`);
-        return;
+      setJobStatus('COMPLETED');
+      setJobStage('All clips rendered locally in your browser.');
+      setPhase('results');
+    } catch (error) {
+      if (isAbortError(error)) {
+        setJobStatus('CANCELLED');
+        setJobStage('Browser render cancelled.');
+        setWorkerError('Processing was cancelled cleanly before completion.');
+      } else {
+        setJobStatus('FAILED');
+        setJobStage('Browser render failed.');
+        setWorkerError(
+          error instanceof Error
+            ? error.message
+            : 'FFmpeg.wasm failed to render the clip in your browser.'
+        );
       }
-
-      setActiveJobId(data.jobId);
-      setPhase('processing');
-      connectSSE(data.jobId);
-    } catch (err: any) {
-      setWorkerError(err?.message || 'Remote cloud worker is currently unreachable.');
-    }
-  }, [
-    uploadResult,
-    batchMode,
-    shorts,
-    targetAspectRatio,
-    reframeStrategy,
-    cropCenterX,
-    subtitleThemeId,
-    captionStyle,
-    clipDuration,
-    selectedDurations,
-    startOffsetSeconds,
-    remainderStrategy,
-    parsedCustomCues,
-    resolutionTier,
-    enable60Fps,
-    enableCaptions,
-    clippingMode,
-    connectSSE,
-  ]);
-
-  // ─── Cancel Running Remote Job ───────────────────────────────────────────
-  const handleCancelJob = useCallback(async () => {
-    if (!activeJobId) return;
-    setIsCancelling(true);
-    try {
-      const res = await fetch(`/api/jobs/${activeJobId}/cancel`, { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      sseRef.current?.close();
-      sseRef.current = null;
-      setJobStatus('CANCELLED');
-      setJobStage(data.status === 'CANCELLED' ? 'Cancelled on cloud worker' : 'Cancel requested');
-      setWorkerError('Processing was cancelled cleanly before completion.');
-    } catch {
-      setWorkerError('Failed to send cancellation request to worker.');
+      setPhase(results.length > 0 ? 'results' : 'options');
     } finally {
+      if (renderAbortRef.current === controller) renderAbortRef.current = null;
       setIsCancelling(false);
     }
-  }, [activeJobId]);
+  }, [
+    videoFile,
+    uploadResult,
+    shorts,
+    batchMode,
+    customRanges,
+    videoDuration,
+    enableCaptions,
+    parsedCustomCues,
+    reframeStrategy,
+    targetAspectRatio,
+    resolutionTier,
+    cropCenterX,
+    enable60Fps,
+    captionStyle,
+    corsProxy,
+    subtitleThemeId,
+    completedClips,
+    revokeClipBlobUrls,
+    buildGeneratedClip,
+  ]);
+
+  // ─── Cancel Running Browser Render ───────────────────────────────────────
+  const handleCancelJob = useCallback(() => {
+    setIsCancelling(true);
+    renderAbortRef.current?.abort();
+    terminateFfmpegWorker();
+  }, []);
+
+  // ─── Re-render a single edited clip in the browser ───────────────────────
+  const handleBrowserRerender = useCallback(
+    async (updatedClip: GeneratedClip, cues: CustomSubtitleCueInput[]): Promise<GeneratedClip> => {
+      const source: Blob | File | string | null = videoFile || uploadResult?.urlSource || null;
+      if (!source) {
+        throw new Error('No source media is available for browser re-render.');
+      }
+
+      const blob = await renderClip({
+        source,
+        start: updatedClip.startTime,
+        end: updatedClip.endTime,
+        aspectRatio: updatedClip.aspectRatio || targetAspectRatio,
+        resolution: resolutionTier,
+        reframe: updatedClip.reframeStrategy === 'Fit + Blur' ? 'fit-blur' : 'crop',
+        cropCenterX: updatedClip.cropTimeline?.[0]?.centerXPercent ?? cropCenterX,
+        fps: enable60Fps ? 60 : 30,
+        captions: cues.map((cue) => ({
+          start: updatedClip.startTime + cue.start,
+          end: updatedClip.startTime + cue.end,
+          text: cue.text,
+        })),
+        captionStyle: updatedClip.captionStyle,
+        corsProxy: corsProxy.trim() || undefined,
+      });
+
+      revokeClipBlobUrls(updatedClip);
+      const mp4Url = URL.createObjectURL(blob);
+      renderedBlobsRef.current.set(updatedClip.id, blob);
+
+      const subtitleCues: SubtitleCue[] = cues.map((cue, idx) => ({
+        id: `cue-${idx}`,
+        startTime: cue.start,
+        endTime: cue.end,
+        text: cue.text,
+      }));
+      const srtUrl =
+        subtitleCues.length > 0
+          ? URL.createObjectURL(new Blob([exportToSrt(subtitleCues)], { type: 'text/plain' }))
+          : undefined;
+      const vttUrl =
+        subtitleCues.length > 0
+          ? URL.createObjectURL(new Blob([exportToVtt(subtitleCues)], { type: 'text/plain' }))
+          : undefined;
+
+      return {
+        ...updatedClip,
+        status: 'READY',
+        previewVideoUrl: mp4Url,
+        srtUrl,
+        vttUrl,
+        transcriptSegments: cues.map((cue, idx) => ({
+          id: `seg-${updatedClip.clipIndex}-${idx}`,
+          start: cue.start,
+          end: cue.end,
+          text: cue.text,
+          words: [],
+        })),
+      };
+    },
+    [
+      videoFile,
+      uploadResult,
+      targetAspectRatio,
+      resolutionTier,
+      cropCenterX,
+      enable60Fps,
+      corsProxy,
+      revokeClipBlobUrls,
+    ]
+  );
+
+  const handleDownloadAllClips = useCallback(() => {
+    completedClips.forEach((clip, idx) => {
+      const blob = renderedBlobsRef.current.get(clip.id);
+      const filename = clip.detailedFilename || clip.cleanFilename || `clip-${idx + 1}.mp4`;
+      if (blob) {
+        window.setTimeout(() => triggerBlobDownload(blob, filename), idx * 150);
+      } else if (clip.previewVideoUrl) {
+        const anchor = document.createElement('a');
+        anchor.href = clip.previewVideoUrl;
+        anchor.download = filename;
+        anchor.click();
+      }
+    });
+  }, [completedClips]);
 
   const handleRenameShort = (idx: number, newName: string) => {
     const trimmed = newName.trim();
@@ -899,11 +1129,13 @@ export default function StudioPage() {
   };
 
   const resetStudio = () => {
-    sseRef.current?.close();
-    sseRef.current = null;
+    renderAbortRef.current?.abort();
+    renderAbortRef.current = null;
+    terminateFfmpegWorker();
+    completedClips.forEach(revokeClipBlobUrls);
+    renderedBlobsRef.current.clear();
     setPhase('source');
     setUploadResult(null);
-    setActiveJobId(null);
     setCompletedClips([]);
     setWorkerError(null);
     setJobStatus('');
@@ -915,52 +1147,24 @@ export default function StudioPage() {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
-    setIsUploading(false);
-    setUploadProgress(0);
     setUrlImportValue('');
+    setIsCancelling(false);
   };
 
   const activePreviewVideo = localPreviewUrl || uploadResult?.urlSource;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans overflow-x-hidden">
-      {/* Cloud Worker Status Bar */}
-      <div className="bg-sky-950/60 border-b border-sky-500/20 px-3 sm:px-4 py-2 text-xs text-sky-200 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+      {/* Browser-Only Pipeline Status Bar */}
+      <div className="bg-emerald-950/50 border-b border-emerald-500/20 px-3 sm:px-4 py-2 text-xs text-emerald-200 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
         <span className="inline-flex items-center gap-1.5">
-          <Cloud className="h-4 w-4 text-sky-400 shrink-0" />
-          <strong>Cloud-First Pipeline</strong> — video cutting, reframing, and caption burn-in execute on the remote worker.
+          <Laptop className="h-4 w-4 text-emerald-400 shrink-0" />
+          <strong>100% Browser Pipeline</strong> — FFmpeg.wasm cuts, reframes, and burns captions on this device. No server, no database, no API keys.
         </span>
-        {workerHealth.checked && (
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-                workerHealth.reachable
-                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                  : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  workerHealth.reachable ? 'bg-emerald-400' : 'bg-amber-400'
-                }`}
-              />
-              {workerHealth.reachable
-                ? `Worker Online (${workerHealth.encoderType || 'CPU'} • ${workerHealth.encoderName || 'libx264'})`
-                : 'Worker Offline (Configure MEDIA_WORKER_URL)'}
-            </span>
-            {!workerHealth.reachable && (
-              <button
-                type="button"
-                onClick={checkWorkerHealth}
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold border border-slate-700 bg-slate-900/70 text-slate-300 hover:text-white hover:border-slate-500"
-                title="Re-check remote media worker connection"
-              >
-                <RefreshCw className="h-3 w-3" />
-                Re-check
-              </button>
-            )}
-          </span>
-        )}
+        <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border bg-emerald-500/15 border-emerald-500/30 text-emerald-300">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          Zero-Backend · IndexedDB EDL
+        </span>
       </div>
 
       {/* Source Notice Banner (e.g. YouTube Terms & Timestamp Studio Offer) */}
@@ -1024,7 +1228,7 @@ export default function StudioPage() {
         </div>
       )}
 
-      {/* Remote Worker Error Banner */}
+      {/* Browser Render Error Banner */}
       {workerError && (
         <div
           role="alert"
@@ -1033,31 +1237,21 @@ export default function StudioPage() {
           <div className="flex items-start gap-2.5">
             <ServerCrash className="h-5 w-5 text-red-400 shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-bold text-red-200">Remote Cloud Worker Attention Needed</p>
+              <p className="text-sm font-bold text-red-200">Browser Render Attention Needed</p>
               <p className="text-xs text-red-300 mt-0.5">
-                {workerError} Processing is never silently moved to your computer&apos;s CPU/GPU.
+                {workerError} Your media never leaves this device — fix the issue above and try again.
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {phase === 'processing' && activeJobId && (
-              <button
-                type="button"
-                onClick={() => { setWorkerError(null); connectSSE(activeJobId); }}
-                className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-sky-500/20 border border-sky-500/40 text-sky-300 hover:bg-sky-500/30"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reconnect
-              </button>
-            )}
             {phase === 'options' && (
               <button
                 type="button"
-                onClick={submitJob}
+                onClick={startBrowserRender}
                 className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 hover:bg-red-500/30"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Retry Submit
+                Retry Browser Render
               </button>
             )}
             <button
@@ -1080,13 +1274,13 @@ export default function StudioPage() {
               <span className="rounded-lg bg-cyan-500/10 border border-cyan-500/30 px-2.5 py-0.5 text-[11px] font-bold text-cyan-400 uppercase tracking-wider">
                 PulseCut AI Studio
               </span>
-              <span className="text-xs text-slate-400">Cloud-First • Hybrid-Ready</span>
+              <span className="text-xs text-slate-400">100% Browser • Zero Server • Zero API Keys</span>
             </div>
             <h1 className="text-xl xs:text-2xl sm:text-3xl font-extrabold tracking-tight text-white mt-1.5">
               Multi-Duration Clipping &amp; Caption Studio
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              Create 15s, 30s, 45s, 60s, and 90s clips in 9:16, 1:1, 4:5, or 16:9 with draggable captions — rendered remotely by FFmpeg.
+              Create 15s, 30s, 45s, 60s, and 90s clips in 9:16, 1:1, 4:5, or 16:9 with draggable captions — rendered locally in your browser with FFmpeg.wasm.
             </p>
           </div>
 
@@ -1134,8 +1328,8 @@ export default function StudioPage() {
             const labels: Record<StudioPhase, string> = {
               source: '1. Source',
               options: '2. Clip & Caption Plan',
-              processing: '3. Remote Render',
-              results: '4. Phone Preview & Export',
+              processing: '3. Browser Render',
+              results: '4. Phone Preview & Download',
             };
             const done = ['source', 'options', 'processing', 'results'].indexOf(phase) > i;
             const active = phase === p;
@@ -1217,32 +1411,14 @@ export default function StudioPage() {
                     </button>
                   </div>
                 )}
-                {isUploading ? (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="border-2 border-dashed border-cyan-500/40 rounded-2xl p-8 sm:p-10 flex flex-col items-center justify-center gap-4 bg-slate-900/50"
-                  >
-                    <Cloud className="h-12 w-12 text-cyan-400 animate-pulse" />
-                    <div className="text-center">
-                      <p className="font-semibold text-white">Uploading video to cloud media worker...</p>
-                      <p className="text-xs text-slate-400 mt-1">{videoFile?.name}</p>
-                    </div>
-                    <div className="w-full max-w-xs h-2.5 bg-slate-800 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-cyan-400 transition-all duration-200"
-                        style={{ width: `${uploadProgress}%` }}
-                      />
-                    </div>
-                    <span className="text-xs text-cyan-400 font-mono">{uploadProgress}%</span>
-                  </div>
-                ) : (
-                  <DualSourceDropzone
-                    onVideoSelected={handleFileSelected}
-                    onUrlSubmitted={(url) => handleUrlImport(url)}
-                    isProcessing={isUploading}
-                  />
-                )}
+                <DualSourceDropzone
+                  onVideoSelected={handleFileSelected}
+                  onUrlSubmitted={(url) => handleUrlImport(url)}
+                  isProcessing={false}
+                />
+                <p className="text-[11px] text-slate-400 text-center">
+                  Your selected file stays in this browser tab for FFmpeg.wasm rendering — nothing is uploaded to a server.
+                </p>
               </div>
             ) : youtubePreviewId ? (
               <YouTubeTimestampStudio
@@ -1250,13 +1426,26 @@ export default function StudioPage() {
                 initialTitle={youtubeMetadata?.title}
                 author={youtubeMetadata?.author}
                 url={youtubeMetadata?.url || `https://www.youtube.com/watch?v=${youtubePreviewId}`}
+                onEdlChange={(clips) => {
+                  setPendingEdlVideoId(youtubePreviewId);
+                  setPendingEdlClips(
+                    clips.map((c) => ({
+                      startTime: c.startTime,
+                      endTime: c.endTime,
+                      title: c.title,
+                      notes: c.notes,
+                    }))
+                  );
+                }}
                 onUploadOriginal={(savedClips) => {
+                  setPendingEdlVideoId(youtubePreviewId);
                   if (Array.isArray(savedClips) && savedClips.length > 0) {
                     setPendingEdlClips(
                       savedClips.map((c) => ({
                         startTime: c.startTime,
                         endTime: c.endTime,
                         title: c.title,
+                        notes: c.notes,
                       }))
                     );
                   }
@@ -1272,10 +1461,11 @@ export default function StudioPage() {
               <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
                 <div className="flex items-center gap-2 text-sm font-bold text-slate-200">
                   <Link2 className="h-5 w-5 text-cyan-400 shrink-0" />
-                  <span>Import Authorized Direct Media URL or Preview YouTube Link</span>
+                  <span>Import Direct Media URL or Preview YouTube Link</span>
                 </div>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Paste a direct MP4/WebM URL for cloud FFmpeg clipping, or paste a YouTube link to launch the Terms-compliant official preview &amp; timestamp EDL builder.
+                  Paste a direct MP4/WebM/MOV URL to clip locally in your browser, or paste a YouTube link to open the
+                  official embed preview, timestamp EDL builder, and best-effort in-browser stream rendering.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
@@ -1291,10 +1481,10 @@ export default function StudioPage() {
                   <button
                     type="button"
                     onClick={() => handleUrlImport()}
-                    disabled={isUploading || !urlImportValue.trim()}
+                    disabled={!urlImportValue.trim()}
                     className="flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-all min-h-[44px]"
                   >
-                    {isUploading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
+                    <ArrowRight className="h-4 w-4" />
                     <span>Continue</span>
                   </button>
                 </div>
@@ -1312,13 +1502,13 @@ export default function StudioPage() {
             <div className="lg:col-span-5 space-y-5 bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 sm:p-5">
               {/* Source Badge */}
               <div className="flex items-center gap-3 bg-slate-950/70 border border-slate-800 rounded-xl p-3">
-                <Cloud className="h-5 w-5 text-sky-400 shrink-0" />
+                <Film className="h-5 w-5 text-cyan-400 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-xs sm:text-sm text-white truncate">
                     {uploadResult.originalName || videoFile?.name || 'Remote Video'}
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    Duration: {Math.round(videoDuration)}s • {videoWidth}×{videoHeight}
+                    {videoFile ? 'Local file (in browser memory)' : 'Remote URL (fetched in browser)'} • Duration: {Math.round(videoDuration)}s • {videoWidth}×{videoHeight}
                   </p>
                 </div>
                 <button
@@ -1330,6 +1520,27 @@ export default function StudioPage() {
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
+
+              {/* CORS proxy for remote media URLs */}
+              {!videoFile && uploadResult.urlSource && (
+                <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  <label htmlFor="studio-cors-proxy" className="block text-[11px] font-semibold text-slate-300">
+                    CORS Proxy URL (optional, for remote media)
+                  </label>
+                  <input
+                    id="studio-cors-proxy"
+                    type="text"
+                    value={corsProxy}
+                    onChange={(e) => setCorsProxy(e.target.value)}
+                    placeholder="https://your-cors-proxy.example.com/?url="
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
+                  />
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Remote hosts that block cross-origin fetches (CORS) may need a proxy you trust. The browser tries the
+                    direct URL first, then this proxy. Local file uploads never need it. Saved locally in your browser.
+                  </p>
+                </div>
+              )}
 
               {/* Template Presets */}
               <div className="space-y-2">
@@ -1452,12 +1663,18 @@ export default function StudioPage() {
 
                 {batchMode === 'custom-ranges' && (
                   <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                    {pendingEdlVideoId && (
+                      <p className="text-[11px] text-cyan-200/90 bg-cyan-950/30 border border-cyan-500/20 rounded-lg px-2.5 py-1.5 leading-snug">
+                        Loaded saved YouTube EDL markers for <code className="font-mono">{pendingEdlVideoId}</code>.
+                        Bounds are checked against your uploaded MP4&apos;s browser-read duration ({videoDuration.toFixed(1)}s); duration alone does not prove video identity.
+                      </p>
+                    )}
                     {customRanges.map((r, i) => (
                       <div key={i} className="grid grid-cols-12 gap-1.5 items-center text-xs">
                         <input
                           type="number"
                           min={0}
-                          max={videoDuration}
+                          step={0.1}
                           value={r.startTime}
                           aria-label={`Custom clip ${i + 1} start seconds`}
                           onChange={(e) =>
@@ -1469,8 +1686,8 @@ export default function StudioPage() {
                         />
                         <input
                           type="number"
-                          min={1}
-                          max={videoDuration}
+                          min={0}
+                          step={0.1}
                           value={r.endTime}
                           aria-label={`Custom clip ${i + 1} end seconds`}
                           onChange={(e) =>
@@ -1506,13 +1723,24 @@ export default function StudioPage() {
                       onClick={() =>
                         setCustomRanges((prev) => [
                           ...prev,
-                          { startTime: 0, endTime: Math.min(30, videoDuration), title: `Clip #${prev.length + 1}` },
+                          { startTime: 0, endTime: Math.min(30, Math.floor(videoDuration)), title: `Clip #${prev.length + 1}` },
                         ])
                       }
                       className="w-full py-1.5 rounded-lg border border-dashed border-slate-700 text-xs text-cyan-400 hover:border-cyan-400 flex items-center justify-center gap-1"
                     >
                       <Plus className="h-3.5 w-3.5" /> Add Timestamp Range
                     </button>
+                    {customEdlValidation && !customEdlValidation.valid && (
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-rose-500/40 bg-rose-950/50 p-2.5 text-[11px] text-rose-200 space-y-1"
+                      >
+                        <p className="font-bold text-rose-300">Invalid EDL Range (exceeds {videoDuration.toFixed(1)}s MP4 or zero-length):</p>
+                        {customEdlValidation.errors.map((er, errIdx) => (
+                          <p key={errIdx}>• {er.reason}</p>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1702,7 +1930,7 @@ export default function StudioPage() {
 
                     <div>
                       <label htmlFor="manual-captions-input" className="block text-[11px] text-slate-400 mb-1">
-                        Custom / Manual Captions (optional — one line per cue; leave empty for worker speech/acoustic sync):
+                        Custom / Manual Captions (optional — one line per cue, burned into the rendered MP4 in your browser):
                       </label>
                       <textarea
                         id="manual-captions-input"
@@ -1719,8 +1947,8 @@ export default function StudioPage() {
 
               {/* Resolution & 60 FPS */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex gap-1.5">
-                  {(['1080p', '2k', '4k'] as const).map((tier) => (
+                <div className="flex items-center gap-1.5">
+                  {(['720p', '1080p'] as const).map((tier) => (
                     <button
                       key={tier}
                       type="button"
@@ -1734,6 +1962,7 @@ export default function StudioPage() {
                       {tier.toUpperCase()}
                     </button>
                   ))}
+                  <span className="text-[10px] text-slate-500">720p is faster in-browser</span>
                 </div>
                 <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
                   <input
@@ -1756,7 +1985,7 @@ export default function StudioPage() {
                       Interactive Phone-Frame Preview &amp; Caption Drag
                     </h2>
                     <p className="text-xs text-slate-400">
-                      Drag the caption box inside the phone screen (or use keyboard arrow keys) before submitting to the cloud worker.
+                      Drag the caption box inside the phone screen (or use keyboard arrow keys) before rendering in your browser.
                     </p>
                   </div>
                   <select
@@ -1794,37 +2023,39 @@ export default function StudioPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold uppercase tracking-wider text-slate-200">
-                      Planned Remote Renders ({shorts.length})
+                      Planned Browser Renders ({shorts.length})
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Each clip renders independently to {targetAspectRatio} MP4 on the remote FFmpeg worker.
+                      Each clip renders independently to a {targetAspectRatio} MP4 with FFmpeg.wasm in your browser.
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={submitJob}
-                    disabled={shorts.length === 0 || (workerHealth.checked && !workerHealth.reachable)}
+                    onClick={startBrowserRender}
+                    disabled={
+                      shorts.length === 0 ||
+                      Boolean(customEdlValidation && !customEdlValidation.valid)
+                    }
                     title={
-                      workerHealth.checked && !workerHealth.reachable
-                        ? 'Worker unavailable — start npm run dev:all locally or configure MEDIA_WORKER_URL'
+                      customEdlValidation && !customEdlValidation.valid
+                        ? 'Fix invalid EDL timestamp ranges before rendering'
                         : undefined
                     }
                     className="flex items-center gap-2 bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold px-5 py-3 rounded-xl shadow-lg shadow-cyan-500/20 transition-all active:scale-95 min-h-[44px]"
                   >
-                    <Cloud className="h-4 w-4" />
+                    <Laptop className="h-4 w-4" />
                     <span>
-                      {workerHealth.checked && !workerHealth.reachable
-                        ? 'Worker Unavailable'
-                        : `Render ${shorts.length} Clip${shorts.length === 1 ? '' : 's'} on Cloud Worker`}
+                      {customEdlValidation && !customEdlValidation.valid
+                        ? 'Fix Invalid EDL Ranges'
+                        : `Render ${shorts.length} Clip${shorts.length === 1 ? '' : 's'} in Browser`}
                     </span>
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
-                {workerHealth.checked && !workerHealth.reachable && (
-                  <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
-                    Remote media worker is offline. Run <code className="font-mono">npm run dev:all</code> locally or configure <code className="font-mono">MEDIA_WORKER_URL</code> and <code className="font-mono">WORKER_SECRET</code> in production, then click <strong>Re-check</strong> above.
-                  </p>
-                )}
+                <p className="text-[11px] text-slate-400">
+                  Rendering runs entirely on this device using FFmpeg.wasm. The first run downloads a ~30 MB engine
+                  core; keep this tab open until rendering finishes.
+                </p>
 
                 <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                   {shorts.map((short, idx) => (
@@ -1888,22 +2119,22 @@ export default function StudioPage() {
         )}
 
         {/* ════════════════════════════════════════════════════════════════
-            PHASE 3: REMOTE PROCESSING MONITOR & CANCELLATION
+            PHASE 3: IN-BROWSER RENDER MONITOR & CANCELLATION
             ════════════════════════════════════════════════════════════════ */}
-        {phase === 'processing' && activeJobId && (
+        {phase === 'processing' && (
           <div className="max-w-2xl mx-auto space-y-6 py-6" aria-live="polite" role="status">
             <div className="text-center space-y-1">
               <div className="inline-flex items-center gap-2 bg-sky-500/10 border border-sky-500/30 rounded-full px-4 py-1.5 text-xs font-mono text-sky-300">
                 <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
-                Remote Job ID: {activeJobId}
+                Local Browser Render • FFmpeg.wasm
               </div>
             </div>
 
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Cloud className="h-5 w-5 text-sky-400 animate-pulse" />
-                  <span className="font-bold text-white">Remote Worker Processing</span>
+                  <Laptop className="h-5 w-5 text-sky-400 animate-pulse" />
+                  <span className="font-bold text-white">Rendering in Your Browser</span>
                 </div>
                 <span className="text-sm font-mono font-bold text-cyan-400">{jobPercent}%</span>
               </div>
@@ -1924,29 +2155,21 @@ export default function StudioPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="bg-slate-950/60 rounded-xl p-3 space-y-1">
                   <span className="text-slate-400 uppercase tracking-wider font-semibold text-[10px]">Status</span>
-                  <p className="text-slate-100 font-semibold">{jobStatus || 'QUEUED'}</p>
+                  <p className="text-slate-100 font-semibold">{jobStatus || 'RENDERING'}</p>
                 </div>
                 <div className="bg-slate-950/60 rounded-xl p-3 space-y-1">
                   <span className="text-slate-400 uppercase tracking-wider font-semibold text-[10px]">Active Stage</span>
-                  <p className="text-slate-100 font-semibold">{jobStage || 'Waiting for remote FFmpeg worker...'}</p>
+                  <p className="text-slate-100 font-semibold">
+                    {jobStage || 'Preparing FFmpeg.wasm in your browser...'}
+                  </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800 text-xs">
                 <span className="text-slate-400">
-                  {workerHealth.reachable
-                    ? `Encoder: ${workerHealth.encoderName} (${workerHealth.encoderType})`
-                    : 'Executing on configured remote worker'}
+                  No server involved — all encoding happens on this device. Keep this tab open.
                 </span>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => connectSSE(activeJobId)}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Reconnect
-                  </button>
                   <button
                     type="button"
                     onClick={handleCancelJob}
@@ -1954,7 +2177,7 @@ export default function StudioPage() {
                     className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600/20 border border-rose-500/40 hover:bg-rose-600/30 disabled:opacity-50 text-rose-300 font-bold"
                   >
                     <XCircle className="h-3.5 w-3.5" />
-                    {isCancelling ? 'Cancelling...' : 'Cancel Job'}
+                    {isCancelling ? 'Cancelling...' : 'Cancel Render'}
                   </button>
                 </div>
               </div>
@@ -1971,24 +2194,24 @@ export default function StudioPage() {
               <div className="flex items-start sm:items-center gap-3">
                 <CheckCircle2 className="h-6 w-6 text-emerald-400 shrink-0" />
                 <div>
-                  <p className="font-bold text-emerald-200">Remote Cloud Render Complete</p>
+                  <p className="font-bold text-emerald-200">Browser Render Complete</p>
                   <p className="text-xs text-emerald-300/90">
-                    {completedClips.length} clip{completedClips.length === 1 ? '' : 's'} rendered on worker
-                    {transcriptionEngine ? ` • Speech/Timing: ${transcriptionEngine}` : ''}
+                    {completedClips.length} clip{completedClips.length === 1 ? '' : 's'} rendered locally in your browser
+                    with FFmpeg.wasm
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {activeJobId && completedClips.length > 0 && (
-                  <a
-                    href={`/api/jobs/${encodeURIComponent(activeJobId)}/download`}
-                    download
+                {completedClips.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadAllClips}
                     className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white shadow-lg"
                   >
-                    <Package className="h-3.5 w-3.5" />
-                    <span>Download All (.zip)</span>
-                  </a>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download All ({completedClips.length})</span>
+                  </button>
                 )}
                 <button
                   type="button"
@@ -2010,13 +2233,9 @@ export default function StudioPage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
               {completedClips.map((clip, idx) => {
-                const mp4DownloadUrl =
-                  clip.previewVideoUrl ||
-                  (clip.mp4File || clip.detailedFilename
-                    ? `/api/downloads/${encodeURIComponent(clip.mp4File || clip.detailedFilename)}`
-                    : '');
-                const srtUrl = clip.srtUrl || (clip.srtFile ? `/api/downloads/${encodeURIComponent(clip.srtFile)}` : '');
-                const vttUrl = clip.vttUrl || (clip.vttFile ? `/api/downloads/${encodeURIComponent(clip.vttFile)}` : '');
+                const mp4DownloadUrl = clip.previewVideoUrl || '';
+                const srtUrl = clip.srtUrl || '';
+                const vttUrl = clip.vttUrl || '';
 
                 return (
                   <article
@@ -2085,8 +2304,8 @@ export default function StudioPage() {
 
                         {mp4DownloadUrl && (
                           <a
-                            href={`${mp4DownloadUrl}?download=1`}
-                            download
+                            href={mp4DownloadUrl}
+                            download={clip.detailedFilename || clip.cleanFilename || `clip-${idx + 1}.mp4`}
                             className="flex items-center justify-center gap-1.5 w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 text-white text-xs font-bold transition-all"
                           >
                             <Download className="h-4 w-4" />
@@ -2097,8 +2316,8 @@ export default function StudioPage() {
                         <div className="flex gap-2">
                           {srtUrl && (
                             <a
-                              href={`${srtUrl}?download=1`}
-                              download
+                              href={srtUrl}
+                              download={`clip-${clip.clipIndex ?? idx + 1}.srt`}
                               className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold"
                             >
                               <FileText className="h-3 w-3" />
@@ -2107,8 +2326,8 @@ export default function StudioPage() {
                           )}
                           {vttUrl && (
                             <a
-                              href={`${vttUrl}?download=1`}
-                              download
+                              href={vttUrl}
+                              download={`clip-${clip.clipIndex ?? idx + 1}.vtt`}
                               className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold"
                             >
                               <FileText className="h-3 w-3" />
@@ -2124,8 +2343,8 @@ export default function StudioPage() {
 
               {completedClips.length === 0 && (
                 <div className="col-span-full flex flex-col items-center justify-center py-16 text-slate-500">
-                  <Cloud className="h-10 w-10 mb-3 opacity-30" />
-                  <p className="text-sm">No clips were returned by the cloud worker.</p>
+                  <Laptop className="h-10 w-10 mb-3 opacity-30" />
+                  <p className="text-sm">No clips were rendered in the browser.</p>
                   <button type="button" onClick={resetStudio} className="mt-4 text-xs text-cyan-400 hover:text-cyan-300">
                     Try again
                   </button>
@@ -2148,13 +2367,14 @@ export default function StudioPage() {
         />
       )}
 
-      {/* Remote Clip Editor Modal (draggable caption coordinates + style + trim -> re-renders on worker) */}
+      {/* Clip Editor Modal (draggable caption coordinates + style + trim -> re-renders in the browser) */}
       {editingResultIdx !== null && completedClips[editingResultIdx] && (
         <ClipEditorModal
           clip={completedClips[editingResultIdx]}
           sourceVideoSrc={activePreviewVideo}
           maxSourceDuration={videoDuration}
           onClose={() => setEditingResultIdx(null)}
+          onBrowserRerender={handleBrowserRerender}
           onSave={(updatedClip) => {
             setCompletedClips((prev) =>
               prev.map((c, i) => (i === editingResultIdx ? updatedClip : c))

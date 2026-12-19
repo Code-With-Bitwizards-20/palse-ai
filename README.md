@@ -2,7 +2,7 @@
 
 <div align="center">
   <img src="apps/web/public/favicon.svg" width="80" alt="PulseCut Logo" />
-  <h3>Turn Long Videos Into Scroll-Stopping Shorts — Powered by Cloud AI</h3>
+  <h3>Turn Long Videos Into Scroll-Stopping Shorts — 100% In Your Browser</h3>
   <p>
     <a href="https://palse-ai-by-code-with-bitwizards.vercel.app/" target="_blank"><strong>🌐 Live Demo</strong></a> •
     <a href="https://palse-ai-by-code-with-bitwizards.vercel.app/studio" target="_blank"><strong>🎬 Open Studio</strong></a> •
@@ -10,8 +10,8 @@
   </p>
   <p>
     <img src="https://img.shields.io/badge/Next.js-15-black?logo=next.js" />
-    <img src="https://img.shields.io/badge/FFmpeg-Cloud%20Worker-orange" />
-    <img src="https://img.shields.io/badge/Docker-Ready-blue?logo=docker" />
+    <img src="https://img.shields.io/badge/FFmpeg.wasm-In--Browser-orange" />
+    <img src="https://img.shields.io/badge/Backend-Zero%20Required-blue" />
     <img src="https://img.shields.io/badge/License-MIT-yellow" />
   </p>
 </div>
@@ -20,9 +20,12 @@
 
 ## 🚀 What Is PulseCut AI?
 
-**PulseCut AI** is a production-quality studio for converting long horizontal, vertical, or square videos into multiple professionally edited social-media Shorts. Video processing runs in a **cloud media worker** (Docker + FFmpeg), while the Next.js frontend is deployed serverlessly on Vercel — giving you professional codec quality without in-browser limitations.
+**PulseCut AI** is a 100% client-side studio for converting long horizontal, vertical, or square videos into multiple professionally edited social-media Shorts. Video processing runs inside your browser with **FFmpeg.wasm** (loaded from CDN and cached in Cache Storage), project metadata and YouTube EDL markers persist in **IndexedDB**, and the app deploys to Vercel's free tier with **zero backend, zero database, and zero API keys**.
 
-> Upload your video → the frontend sends it to a dedicated media worker → FFmpeg encodes professional H.264 clips → you download the results.
+> Choose a local video file (or paste a direct media URL) → configure clips, reframing, and burn-in captions → FFmpeg.wasm renders H.264 MP4s on your device → download the results. Nothing is uploaded to a server.
+
+> [!NOTE]
+> A legacy optional `services/media-worker` (Docker + FFmpeg) remains in the repository for local/self-hosted experimentation, but the Studio UI no longer calls it.
 
 ---
 
@@ -30,34 +33,35 @@
 
 | Feature | Description |
 |---|---|
-| 🎬 **Smart Clip Splitter** | Mathematically exact split into 9:16 Shorts (15s–180s per clip) |
-| 🖼️ **AI Smart Reframe** | 8 strategies: Center, Face Focus, Fit+Blur, Speaker Focus, Gameplay, Manual |
-| 📝 **Kinetic Subtitle Engine** | 12 animated subtitle themes (Karaoke, TikTok Bold, Neon, etc.) |
-| 🔊 **Full Audio Export** | FFmpeg AAC pipeline — sound included in every MP4 |
+| 🎬 **Smart Clip Splitter** | Mathematically exact split into multi-duration clips (15s–90s) or custom timestamp ranges (EDL) |
+| 🖼️ **In-Browser Reframe** | Aspect ratios 9:16, 1:1, 4:5, and 16:9 with center-crop panning or Fit + Blur |
+| 📝 **Burn-In Captions** | Draggable caption positioning, font/color/size/opacity controls, custom cue text |
+| 🔊 **Full Audio Export** | FFmpeg.wasm H.264 + AAC MP4 pipeline — sound included in every clip |
 | ✏️ **Custom Filenames** | Rename each Short before downloading |
-| 📱 **Platform Presets** | YouTube Shorts, TikTok, Instagram Reels, X, Threads (safe zones included) |
-| 🎯 **Hook Generator** | AI-generated viral opener text for each clip |
-| ⚡ **Hardware Acceleration** | Auto-detects NVENC / QSV / AMF — falls back to libx264 on CPU |
-| 🔄 **Real-Time Progress** | SSE stream pushes live FFmpeg progress to the browser |
-| ☁️ **Cloud Storage** | Outputs stored on Cloudflare R2 (free egress) or any S3-compatible store |
+| 📱 **Platform Presets** | YouTube Shorts, TikTok, Instagram Reels, X, Facebook Reels, Threads (safe-zone overlays included) |
+| 🎯 **Local Hook & Metadata** | On-device hook and posting-copy generation for each clip |
+| 🎞️ **YouTube Timestamp Studio** | Official embed preview, timestamp EDL markers, IndexedDB persistence, JSON export/import, and CSV export |
+| 🔄 **Live Progress** | Real-time FFmpeg.wasm render progress, stage updates, and clean cancellation |
+| 💾 **Zero-Backend Storage** | Projects/EDL in browser IndexedDB; rendered MP4s downloaded directly from blob URLs |
 
 ---
 
 ## 🏗️ Architecture
 
 ```
-Browser (Next.js on Vercel)
+Browser (Next.js app on Vercel — static assets + client code)
    │
-   ├─ POST /api/upload  ──────────────────▶ Media Worker (Docker)
-   │                                              │
-   ├─ GET  /api/jobs/:id/events (SSE) ◀──────── FFmpeg processing
-   │                                              │
-   └─ GET  /api/downloads/:file ◀─────────────── Output clips
-                                                  │
-                                         PostgreSQL + Redis + R2
+   ├─ Local File / Direct Media URL / YouTube Timestamp Studio
+   │
+   ├─ Web Worker (FFmpeg.wasm core cached via Cache Storage)
+   │      └─ trim • reframe • drawtext captions • H.264/AAC MP4
+   │
+   ├─ IndexedDB (projects, YouTube EDL under pulsecut:<videoId>:edl)
+   │
+   └─ Blob URL preview + direct MP4 / SRT / VTT download
 ```
 
-The **media worker** is a Node.js HTTP server that wraps FFmpeg. It auto-detects GPU encoders (NVENC, QSV, AMF) and falls back to `libx264` on CPU — which is reliable for all supported resolutions.
+No server-side video processing is required. The first FFmpeg render downloads the ~30 MB WASM core from jsDelivr (with an unpkg fallback); subsequent runs use the browser cache. Remote media URLs are fetched directly when the host allows CORS, or through an optional user-supplied CORS proxy. YouTube stream resolution is best-effort (InnerTube via proxy or `ytdl-browser` with a prefix proxy); local MP4 upload is always the most reliable path.
 
 ---
 
@@ -65,12 +69,11 @@ The **media worker** is a Node.js HTTP server that wraps FFmpeg. It auto-detects
 
 - **Framework**: Next.js 15 (App Router) + TypeScript
 - **Styling**: Tailwind CSS v3 + custom design system
-- **Video Processing**: FFmpeg (cloud worker, Docker) — full codec support incl. libass subtitles
-- **Job Queue**: BullMQ + Redis (Upstash free tier supported)
-- **Database**: PostgreSQL (Supabase free tier supported)
-- **Storage**: Cloudflare R2 / AWS S3 / local disk
-- **AI Hooks**: Gemini API (optional) + fallback NLP keyword extraction
-- **Monorepo**: npm workspaces (`apps/web`, `packages/*`, `services/*`)
+- **Video Processing**: `@ffmpeg/ffmpeg` + `@ffmpeg/core` 0.12.10 (FFmpeg.wasm Web Worker, libx264/AAC, drawtext captions)
+- **Browser Persistence**: IndexedDB (projects + YouTube EDL markers), Cache Storage (FFmpeg core), localStorage (optional CORS proxy URL)
+- **YouTube Helpers**: `ytdl-browser` (optional, prefix proxy) + InnerTube client-side requests
+- **Local Intelligence**: on-device hooks, filename, engagement, and platform metadata generators
+- **Monorepo**: npm workspaces (`apps/web`, `packages/*`, optional legacy `services/media-worker`)
 
 ---
 
@@ -81,12 +84,12 @@ pulsecut-ai/
 ├── apps/
 │   └── web/                  # Next.js 15 frontend
 │       ├── src/
-│       │   ├── app/          # App Router pages + API routes
-│       │   │   └── api/      # Proxy routes → media worker
-│       │   ├── components/   # Navbar, Footer, ProcessingScreen
-│       │   ├── lib/          # ssrfGuard, workerClient, subtitles
+│       │   ├── app/          # App Router pages (legacy API routes remain unused by Studio)
+│       │   ├── components/   # Studio UI, YouTubeTimestampStudio, ClipEditorModal, PhoneFramePreview
+│       │   ├── workers/      # ffmpeg.worker.ts (FFmpeg.wasm Web Worker)
+│       │   ├── lib/          # ffmpegClient, ffmpegTypes, youtubeClient, corsProxy, indexedDBStore, localAI, subtitles
 │       │   └── config/       # APP_CONFIG (brand, URLs, navigation)
-│       └── public/           # Favicons, manifest.webmanifest
+│       └── public/           # Favicons, fonts/Anton-Regular.ttf, vendor/ytdl.min.js
 ├── packages/
 │   ├── shared/               # calculateClips, formatDuration utilities
 │   ├── platform-presets/     # Platform safe zones + aspect ratios
@@ -111,11 +114,7 @@ pulsecut-ai/
 
 ## ⚡ Local Development
 
-### Prerequisite: Install FFmpeg
-The remote/local media worker requires `ffmpeg` and `ffprobe` on `PATH`:
-- **Windows:** `winget install Gyan.FFmpeg`
-- **macOS:** `brew install ffmpeg`
-- **Ubuntu/Debian:** `sudo apt-get update && sudo apt-get install -y ffmpeg fonts-liberation fonts-dejavu-core`
+No system FFmpeg, database, Redis, or API keys are required for the browser Studio.
 
 ```bash
 # 1. Clone the repo
@@ -125,61 +124,36 @@ cd palse-ai
 # 2. Install dependencies
 npm install
 
-# 3. Copy and configure environment (Next.js reads apps/web/.env.local in monorepos!)
-cp .env.example .env
-cp .env.example apps/web/.env.local
-# Edit both — set MEDIA_WORKER_URL=http://localhost:8080 and the SAME strong 32-char WORKER_SECRET
-
-# 4. Build packages + worker and start both Next.js (:3000) & Media Worker (:8080)
-npm run dev:all
-
-# Verify worker health:
-# http://localhost:3000/api/worker/health -> 200 { status: "healthy", workerReachable: true }
+# 3. Start the Next.js app on http://localhost:3000
+npm run dev
+# Open http://localhost:3000/studio
 ```
 
+The first render downloads the FFmpeg.wasm core from jsDelivr; your browser must allow WebAssembly and Web Workers. Caption rendering uses the bundled `apps/web/public/fonts/Anton-Regular.ttf`.
+
 > [!NOTE]
-> **Running the worker in Docker locally:**
-> ```bash
-> docker build -f Dockerfile.worker -t palse-worker .
-> docker run -p 8080:8080 -e WORKER_SECRET="your-32-char-secret" -e ALLOWED_ORIGIN="http://localhost:3000" palse-worker
-> ```
+> **Legacy optional media worker:** `npm run dev:all` still starts the Docker/Node worker setup documented in [DEPLOYMENT.md](DEPLOYMENT.md) for local experiments. The Studio no longer depends on it.
 
 > [!IMPORTANT]
-> **YouTube URL Policy (No `yt-dlp` / No Scraping):**
-> Pasting a `youtube.com/watch` or `youtu.be` URL intentionally returns HTTP `422` (`YOUTUBE_DIRECT_STREAM_RESTRICTED`) and launches the **Official YouTube Timestamp Studio** (`youtube-nocookie.com/embed`). PulseCut AI never downloads or scrapes arbitrary YouTube streams. To render downloadable MP4 clips, mark your timestamps in the preview player, click **Upload Original to Render MP4**, and upload your own authorized MP4 file (or pass a public direct HTTPS MP4/WebM URL).
+> **YouTube links and browser limits:**
+> Pasting a `youtube.com/watch` or `youtu.be` URL opens the **Official YouTube Timestamp Studio** with the privacy-enhanced embed player, timestamp markers, IndexedDB persistence (`pulsecut:<videoId>:edl`), JSON export/import, and CSV export. Best-effort in-browser stream loading is available via a user-supplied CORS proxy; because YouTube blocks most cross-origin browser requests, uploading your own authorized MP4 is the most reliable way to render clips. Direct remote media URLs work when the host sends CORS headers (or through your configured proxy).
 
 ---
 
 ## 🌐 Deployment
 
-PulseCut AI uses a two-service architecture. See **[DEPLOYMENT.md](DEPLOYMENT.md)** for the full step-by-step guide, including:
+The Studio is fully browser-side, so a standard Next.js deploy on Vercel's free tier is sufficient. No API keys, database, Redis, object storage, or media worker are needed for the studio workflow.
 
-- Free-tier infrastructure recommendations (Vercel + Railway + Upstash + Supabase + Cloudflare R2)
-- Docker deployment to Railway, Render, Fly.io, or self-hosted VPS
-- Environment variable configuration
-- Production readiness checklist
-- Troubleshooting guide
-
-**Quick deploy to Vercel (frontend only):**
+**Quick deploy to Vercel:**
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Code-With-Bitwizards-20/palse-ai)
 
-> [!IMPORTANT]
-> The Vercel deploy alone is not enough — you must also deploy the **media worker** Docker container (`Dockerfile.worker`) on a public HTTPS endpoint. Never use `localhost` for `MEDIA_WORKER_URL` in production. See [DEPLOYMENT.md](DEPLOYMENT.md) → Step 7.
+- Root directory / monorepo install is auto-detected by Vercel (`apps/web` Next.js app).
+- No required environment variables. Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
+- Ensure your host serves `apps/web/public/fonts/Anton-Regular.ttf` and `apps/web/public/vendor/ytdl.min.js` (both are included in the repo).
+- The FFmpeg.wasm core is fetched from jsDelivr/unpkg at runtime and cached in the browser's Cache Storage.
 
-**Key environment variables for Vercel (server-side only — never expose `WORKER_SECRET` to browser code):**
-```
-MEDIA_WORKER_URL=https://your-worker.example.com
-WORKER_SECRET=your-32-char-random-secret
-NEXT_PUBLIC_APP_URL=https://palse-ai-by-code-with-bitwizards.vercel.app
-```
-
-**Key environment variables for the Media Worker:**
-```
-PORT=8080
-WORKER_SECRET=your-32-char-random-secret
-ALLOWED_ORIGIN=https://palse-ai-by-code-with-bitwizards.vercel.app
-```
+The older two-service architecture (Vercel + Docker media worker + Postgres/Redis/R2) remains documented in **[DEPLOYMENT.md](DEPLOYMENT.md)** for legacy/self-hosted use only.
 
 ---
 

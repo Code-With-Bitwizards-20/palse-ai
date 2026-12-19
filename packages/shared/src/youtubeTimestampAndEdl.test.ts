@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { validateEdlClips } from './clipMath.js';
 
 describe('YouTube Ingestion, Timestamp Studio & EDL Export Tests', () => {
   it('TEST 1: YouTube URLs are classified as YOUTUBE_DIRECT_STREAM_RESTRICTED (Terms-Compliant)', () => {
@@ -164,5 +165,45 @@ describe('YouTube Ingestion, Timestamp Studio & EDL Export Tests', () => {
     assert.equal(payload.timestampClips.length, 1);
     assert.equal(payload.timestampClips[0].startTime, 0);
     assert.equal(payload.timestampClips[0].endTime, 30);
+  });
+
+  it('TEST 7: validateEdlClips accepts valid 00:00-00:30 and 00:45-01:45 ranges and rejects invalid ones without truncation', () => {
+    const okResult = validateEdlClips(
+      [
+        { clipIndex: 1, startTime: 0, endTime: 30, title: 'Opening Hook' },
+        { clipIndex: 2, startTime: 45, endTime: 105, title: 'Core Highlight', notes: 'Vertical 9:16' },
+      ],
+      120
+    );
+    assert.equal(okResult.valid, true);
+    assert.equal(okResult.errors.length, 0);
+    assert.equal(okResult.normalizedClips.length, 2);
+    assert.equal(okResult.normalizedClips[0].duration, 30);
+    assert.equal(okResult.normalizedClips[1].duration, 60);
+    assert.equal(okResult.normalizedClips[1].notes, 'Vertical 9:16');
+
+    // Out-of-duration range must be rejected explicitly (never silently truncated)
+    const exceedResult = validateEdlClips(
+      [{ clipIndex: 1, startTime: 45, endTime: 125, title: 'Too Long' }],
+      120
+    );
+    assert.equal(exceedResult.valid, false);
+    assert.equal(exceedResult.normalizedClips.length, 0);
+    assert.match(exceedResult.errors[0].reason, /exceeds uploaded video duration/i);
+
+    // Zero-length & reversed range must be rejected
+    const zeroResult = validateEdlClips(
+      [
+        { clipIndex: 1, startTime: 10, endTime: 10, title: 'Zero' },
+        { clipIndex: 2, startTime: 30, endTime: 15, title: 'Reversed' },
+      ],
+      120
+    );
+    assert.equal(zeroResult.valid, false);
+    assert.equal(zeroResult.errors.length, 2);
+
+    // Empty EDL must be rejected
+    const emptyResult = validateEdlClips([], 120);
+    assert.equal(emptyResult.valid, false);
   });
 });

@@ -1,0 +1,469 @@
+import { FFmpeg } from '@ffmpeg/ffmpeg';
+import { toBlobURL } from '@ffmpeg/util';
+import type {
+  AspectRatio,
+  BrowserResolution,
+  CaptionCue,
+  CaptionStyleInput,
+  WorkerRenderRequest,
+  WorkerRequest,
+  WorkerResponse,
+} from '../lib/ffmpegTypes';
+
+const workerScope = self as unknown as {
+  postMessage: (message: WorkerResponse, transfer?: Transferable[]) => void;
+  onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
+};
+
+const CORE_VERSION = '0.12.10';
+const CORE_BASES = [
+  `https://cdn.jsdelivr.net/npm/@ffmpeg/core@${CORE_VERSION}/dist/esm`,
+  `https://unpkg.com/@ffmpeg/core@${CORE_VERSION}/dist/esm`,
+];
+const CORE_CACHE_NAME = 'pulsecut-ffmpeg-core-v1';
+const FONT_URLS = [
+  '/fonts/Anton-Regular.ttf',
+  'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/anton/Anton-Regular.ttf',
+];
+
+let ffmpegInstance: FFmpeg | null = null;
+let loadPromise: Promise<FFmpeg> | null = null;
+let activeJobId: string | null = null;
+let logLines: string[] = [];
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function formatNumber(value: number): string {
+  return Number.isFinite(value) ? value.toFixed(3) : '0.000';
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return 'Unknown FFmpeg.wasm worker error';
+  }
+}
+
+function postProgress(jobId: string, progress: number, stage?: string): void {
+  workerScope.postMessage({
+    type: 'progress',
+    jobId,
+    progress: clamp(progress, 0, 1),
+    stage,
+  });
+}
+
+async function cachedBlobUrl(url: string, mimeType: string): Promise<string> {
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(CORE_CACHE_NAME);
+      let response = await cache.match(url);
+      if (!response) {
+        const fetched = await fetch(url, { mode: 'cors' });
+        if (!fetched.ok) {
+          throw new Error(`Failed to fetch ${url} (HTTP ${fetched.status})`);
+        }
+        try {
+          await cache.put(url, fetched.clone());
+        } catch {
+          // Quota or private-mode failures are non-fatal; the fetched response is still usable.
+        }
+        response = fetched;
+      }
+      const buffer = await response.arrayBuffer();
+      return URL.createObjectURL(new Blob([buffer], { type: mimeType }));
+    } catch (error) {
+      console.warn('[ffmpeg.worker] Cache API load failed, retrying without persistent cache:', error);
+    }
+  }
+  return toBlobURL(url, mimeType);
+}
+
+async function ensureFfmpeg(): Promise<FFmpeg> {
+  if (ffmpegInstance?.loaded) return ffmpegInstance;
+  if (loadPromise) return loadPromise;
+
+  loadPromise = (async () => {
+    let lastError: unknown = null;
+
+    for (const baseUrl of CORE_BASES) {
+      let instance: FFmpeg | null = null;
+      try {
+        instance = new FFmpeg();
+        instance.on('log', ({ message }) => {
+          logLines.push(message);
+          if (logLines.length > 120) logLines.shift();
+        });
+        instance.on('progress', ({ progress }) => {
+          if (!activeJobId) return;
+          if (!Number.isFinite(progress)) return;
+          postProgress(activeJobId, 0.05 + clamp(progress, 0, 1) * 0.9, 'Encoding clip with FFmpeg.wasm...');
+        });
+
+        const coreURL = await cachedBlobUrl(`${baseUrl}/ffmpeg-core.js`, 'text/javascript');
+        const wasmURL = await cachedBlobUrl(`${baseUrl}/ffmpeg-core.wasm`, 'application/wasm');
+        await instance.load({ coreURL, wasmURL });
+        ffmpegInstance = instance;
+        return instance;
+      } catch (error) {
+        lastError = error;
+        try {
+          instance?.terminate();
+        } catch {
+          // Ignore cleanup failures on a partially initialized instance.
+        }
+      }
+    }
+
+    throw new Error(`Failed to load FFmpeg.wasm core: ${errorMessage(lastError)}`);
+  })();
+
+  try {
+    return await loadPromise;
+  } catch (error) {
+    loadPromise = null;
+    throw error;
+  }
+}
+
+async function fetchFontBytes(): Promise<Uint8Array> {
+  let lastError: unknown = null;
+  for (const fontUrl of FONT_URLS) {
+    try {
+      const response = await fetch(fontUrl, { mode: 'cors' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return new Uint8Array(await response.arrayBuffer());
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(`Unable to load caption font (${errorMessage(lastError)}).`);
+}
+
+function getDimensions(
+  aspectRatio: AspectRatio,
+  resolution: BrowserResolution = '720p'
+): { width: number; height: number } {
+  const base =
+    aspectRatio === '9:16'
+      ? { width: 1080, height: 1920 }
+      : aspectRatio === '1:1'
+        ? { width: 1080, height: 1080 }
+        : aspectRatio === '4:5'
+          ? { width: 1080, height: 1350 }
+          : { width: 1920, height: 1080 };
+
+  if (resolution === '1080p') return base;
+
+  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+  return {
+    width: even(base.width * (2 / 3)),
+    height: even(base.height * (2 / 3)),
+  };
+}
+
+function hexToFfmpegColor(input: string | undefined, alpha?: number): string {
+  const fallback = '0xFFFFFF';
+  if (!input) return alpha === undefined ? fallback : `${fallback}@${clamp(alpha, 0, 1).toFixed(2)}`;
+  const clean = input.trim().replace(/^#/, '');
+  const expanded =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(expanded)) return fallback;
+  const color = `0x${expanded.toUpperCase()}`;
+  return alpha === undefined ? color : `${color}@${clamp(alpha, 0, 1).toFixed(2)}`;
+}
+
+function wrapCaptionText(text: string, maxChars: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (clean.length <= maxChars) return clean;
+  const words = clean.split(' ');
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (candidate.length > maxChars && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, 3).join('\n');
+}
+
+interface PreparedCaption {
+  fileName: string;
+  text: string;
+  start: number;
+  end: number;
+}
+
+function prepareCaptions(
+  captions: CaptionCue[] | undefined,
+  style: CaptionStyleInput | undefined,
+  clipStart: number,
+  clipDuration: number,
+  outWidth: number,
+  outHeight: number,
+  fontSize: number
+): PreparedCaption[] {
+  if (!captions || captions.length === 0) return [];
+  const maxChars = Math.max(12, Math.floor((outWidth * 0.86) / (fontSize * 0.58)));
+  const prepared: PreparedCaption[] = [];
+
+  captions.forEach((cue, index) => {
+    if (!cue || typeof cue.text !== 'string') return;
+    const rawStart = Number(cue.start);
+    const rawEnd = Number(cue.end);
+    if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) return;
+
+    const relStart = clamp(rawStart - clipStart, 0, clipDuration);
+    const relEnd = clamp(rawEnd - clipStart, 0, clipDuration);
+    if (relEnd <= relStart + 0.05) return;
+
+    const rawText = style?.uppercase ? cue.text.toUpperCase() : cue.text;
+    const wrapped = wrapCaptionText(rawText, maxChars);
+    if (!wrapped) return;
+
+    prepared.push({
+      fileName: `cap_${index}.txt`,
+      text: wrapped,
+      start: relStart,
+      end: relEnd,
+    });
+  });
+
+  return prepared;
+}
+
+function buildDrawtextChain(
+  prepared: PreparedCaption[],
+  style: CaptionStyleInput | undefined,
+  fontSize: number
+): string {
+  if (prepared.length === 0) return '';
+
+  const fontColor = hexToFfmpegColor(style?.textColor ?? '#FFFFFF');
+  const bgColor = hexToFfmpegColor(style?.backgroundColor ?? '#000000', style?.backgroundOpacity ?? 0.75);
+  const xPercent = clamp(style?.xPercent ?? 50, 0, 100);
+  const yPercent = clamp(style?.yPercent ?? 78, 0, 100);
+  const borderWidth = Math.max(4, Math.round(fontSize * 0.28));
+  const lineSpacing = Math.max(2, Math.round(fontSize * 0.14));
+
+  return prepared
+    .map(
+      (cue) =>
+        `drawtext=fontfile=caption-font.ttf:textfile=${cue.fileName}:expansion=none:` +
+        `fontsize=${fontSize}:fontcolor=${fontColor}:box=1:boxcolor=${bgColor}:boxborderw=${borderWidth}:` +
+        `line_spacing=${lineSpacing}:x=w*${(xPercent / 100).toFixed(4)}-text_w/2:y=h*${(yPercent / 100).toFixed(4)}-text_h/2:` +
+        `enable='between(t,${formatNumber(cue.start)},${formatNumber(cue.end)})'`
+    )
+    .join(',');
+}
+
+function safeExtension(name: string, fallback: string): string {
+  const match = /\.([a-zA-Z0-9]{1,5})$/.exec(name || '');
+  return match ? match[1].toLowerCase() : fallback;
+}
+
+function buildFileCleanupList(extraNames: string[]): string[] {
+  return Array.from(
+    new Set([
+      'input_video',
+      'input_audio',
+      'input_video.mp4',
+      'input_video.webm',
+      'input_video.mkv',
+      'input_video.mov',
+      'input_audio.mp4',
+      'input_audio.m4a',
+      'input_audio.webm',
+      'input_audio.opus',
+      'caption-font.ttf',
+      'output.mp4',
+      ...extraNames,
+    ])
+  );
+}
+
+async function handleRender(request: WorkerRenderRequest): Promise<void> {
+  const { jobId } = request;
+  activeJobId = jobId;
+  logLines = [];
+
+  let ffmpeg: FFmpeg | null = null;
+  let videoFileName: string | null = null;
+  let audioFileName: string | null = null;
+  const captionFiles: string[] = [];
+
+  try {
+    const start = Math.max(0, Number(request.start) || 0);
+    const end = Number(request.end) || 0;
+    const duration = end - start;
+    if (!Number.isFinite(duration) || duration <= 0.05) {
+      throw new Error('Invalid clip range: end time must be greater than start time.');
+    }
+
+    postProgress(jobId, 0.01, 'Loading FFmpeg.wasm core in your browser (first run downloads ~30 MB from CDN)...');
+    ffmpeg = await ensureFfmpeg();
+
+    const outWidth = getDimensions(request.aspectRatio, request.resolution).width;
+    const outHeight = getDimensions(request.aspectRatio, request.resolution).height;
+
+    const videoExt = safeExtension(request.input.name, 'mp4');
+    videoFileName = `input_video.${videoExt}`;
+    postProgress(jobId, 0.03, 'Copying source video into the browser FFmpeg sandbox...');
+    await ffmpeg.writeFile(videoFileName, new Uint8Array(request.input.data));
+
+    if (request.audioInput) {
+      const audioExt = safeExtension(request.audioInput.name, 'm4a');
+      audioFileName = `input_audio.${audioExt}`;
+      await ffmpeg.writeFile(audioFileName, new Uint8Array(request.audioInput.data));
+    }
+
+    const captionStyle = request.captionStyle || {};
+    const scale = Math.min(outWidth, outHeight) / 1080;
+    const fontSize = Math.max(16, Math.round((captionStyle.fontSize ?? 54) * scale));
+    const preparedCaptions = prepareCaptions(
+      request.captions,
+      captionStyle,
+      start,
+      duration,
+      outWidth,
+      outHeight,
+      fontSize
+    );
+
+    if (preparedCaptions.length > 0) {
+      const fontBytes = await fetchFontBytes();
+      await ffmpeg.writeFile('caption-font.ttf', fontBytes);
+      const encoder = new TextEncoder();
+      for (const cue of preparedCaptions) {
+        await ffmpeg.writeFile(cue.fileName, encoder.encode(cue.text));
+        captionFiles.push(cue.fileName);
+      }
+    }
+
+    const drawtextChain = buildDrawtextChain(preparedCaptions, captionStyle, fontSize);
+    const cropCenterX = clamp(request.cropCenterX ?? 50, 0, 100) / 100;
+    const fpsSuffix = request.fps && request.fps > 0 ? `,fps=${Math.round(request.fps)}` : '';
+    const scaleCrop = `scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight}:(iw-ow)*${cropCenterX.toFixed(3)}:(ih-oh)*0.5`;
+
+    let simpleFilter = `${scaleCrop}${fpsSuffix}`;
+    let complexFilter: string | null = null;
+
+    if (request.reframe === 'fit-blur') {
+      complexFilter =
+        `[0:v]split=2[bg][fg];` +
+        `[bg]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight},boxblur=20:2[bgb];` +
+        `[fg]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=decrease[fgs];` +
+        `[bgb][fgs]overlay=(W-w)/2:(H-h)/2${fpsSuffix}${drawtextChain ? `,${drawtextChain}` : ''}[vout]`;
+    } else if (drawtextChain) {
+      simpleFilter = `${simpleFilter},${drawtextChain}`;
+    }
+
+    const inputArgs: string[] = ['-ss', formatNumber(start), '-i', videoFileName];
+    if (audioFileName) {
+      inputArgs.push('-ss', formatNumber(start), '-i', audioFileName);
+    }
+    inputArgs.push('-t', formatNumber(duration));
+
+    const args: string[] = [...inputArgs];
+    if (complexFilter) {
+      args.push('-filter_complex', complexFilter, '-map', '[vout]');
+      args.push('-map', audioFileName ? '1:a:0?' : '0:a:0?');
+    } else {
+      args.push('-map', '0:v:0', '-map', audioFileName ? '1:a:0?' : '0:a:0?');
+      args.push('-vf', simpleFilter);
+    }
+
+    args.push(
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-crf',
+      '26',
+      '-pix_fmt',
+      'yuv420p',
+      '-movflags',
+      '+faststart',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
+      '-y',
+      'output.mp4'
+    );
+
+    postProgress(jobId, 0.05, 'Cutting, reframing and burning captions with FFmpeg.wasm...');
+    const exitCode = await ffmpeg.exec(args);
+    if (exitCode !== 0) {
+      const tail = logLines.slice(-12).join('\n');
+      throw new Error(`FFmpeg.wasm exited with code ${exitCode}.${tail ? `\n${tail}` : ''}`);
+    }
+
+    postProgress(jobId, 0.97, 'Finalizing MP4 container...');
+    const output = await ffmpeg.readFile('output.mp4');
+    if (!(output instanceof Uint8Array)) {
+      throw new Error('FFmpeg.wasm produced an unexpected non-binary output.');
+    }
+    const outputBuffer = output.slice().buffer;
+    postProgress(jobId, 1, 'MP4 ready for local download.');
+    workerScope.postMessage({ type: 'result', jobId, data: outputBuffer }, [outputBuffer]);
+  } catch (error) {
+    workerScope.postMessage({
+      type: 'error',
+      jobId,
+      message: errorMessage(error),
+    });
+  } finally {
+    if (ffmpeg) {
+      const cleanupNames = buildFileCleanupList([...captionFiles]);
+      for (const name of cleanupNames) {
+        try {
+          await ffmpeg.deleteFile(name);
+        } catch {
+          // File was never created for this job — safe to ignore.
+        }
+      }
+    }
+    activeJobId = null;
+    logLines = [];
+  }
+}
+
+workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+  const request = event.data;
+  if (!request || typeof request !== 'object') return;
+
+  if (request.type === 'preload') {
+    try {
+      await ensureFfmpeg();
+      workerScope.postMessage({ type: 'loaded', jobId: request.jobId });
+    } catch (error) {
+      workerScope.postMessage({ type: 'error', jobId: request.jobId, message: errorMessage(error) });
+    }
+    return;
+  }
+
+  if (request.type === 'render') {
+    await handleRender(request);
+  }
+};

@@ -75,7 +75,7 @@ export function validateVideoUrl(input: string): UrlValidationResult {
 
   const host = parsed.hostname.toLowerCase();
 
-  // 1. Direct Media Check (HTTPS required for remote worker ingestion)
+  // 1. Direct Media Check (HTTPS required for secure in-browser fetching)
   if (DIRECT_MEDIA_EXTENSIONS.test(parsed.pathname) || DIRECT_MEDIA_EXTENSIONS.test(parsed.href)) {
     if (parsed.protocol !== 'https:') {
       return {
@@ -83,7 +83,7 @@ export function validateVideoUrl(input: string): UrlValidationResult {
         normalizedUrl: parsed.href,
         platform: 'direct-media',
         isDirectMedia: false,
-        errorMessage: 'Direct media URLs must use HTTPS for secure remote worker ingestion.',
+        errorMessage: 'Direct media URLs must use HTTPS for secure in-browser fetching.',
       };
     }
     return {
@@ -102,12 +102,12 @@ export function validateVideoUrl(input: string): UrlValidationResult {
       platform: 'youtube',
       isDirectMedia: false,
       helpMessage:
-        'YouTube links can only be previewed with timestamp markers — they cannot be directly downloaded or clipped.',
+        'YouTube links open the official embed preview and timestamp EDL studio. Best-effort in-browser stream rendering may require a CORS proxy; uploading your own MP4 is the most reliable option.',
       officialExportInstructions: [
         'Open YouTube Studio (studio.youtube.com) on your computer.',
         'Navigate to "Content" and locate your video or livestream VOD.',
         'Click the three dots (⋮) next to the video and select "Download" to save the original MP4 file.',
-        'Upload your downloaded MP4 directly into PulseCut AI for remote cloud rendering.',
+        'Upload your downloaded MP4 directly into PulseCut AI for in-browser FFmpeg.wasm rendering (nothing is uploaded to a server).',
       ],
     };
   }
@@ -166,6 +166,6 @@ export function validateVideoUrl(input: string): UrlValidationResult {
     platform: 'unknown',
     isDirectMedia: false,
     helpMessage:
-      'This URL does not end in a direct media format (.mp4, .webm, .mov, .mkv). PulseCut AI will validate whether it is a permitted HTTPS video stream.',
+      'This URL does not end in a direct media format (.mp4, .webm, .mov, .mkv). PulseCut AI will try to load it as a direct HTTPS video stream in your browser, subject to CORS.',
   };
 }

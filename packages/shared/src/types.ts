@@ -167,6 +167,7 @@ export interface CustomClipSpec {
   startTime: number;
   endTime: number;
   title?: string;
+  notes?: string;
   hookText?: string;
   aspectRatio?: AspectRatioOption;
   reframeStrategy?: string;

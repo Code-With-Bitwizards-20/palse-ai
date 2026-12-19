@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 
 import {
   resolveWorkerEndpoint,
+  isServerlessHost,
   buildWorkerHeaders,
   workerUnavailableResponse,
   checkRateLimit,
@@ -10,6 +11,7 @@ import {
 } from '@/lib/workerClient';
 
 const MAX_BYTES = 500 * 1024 * 1024; // 500 MB
+const VERCEL_SERVERLESS_SAFE_BYTES = 4_400_000; // Vercel Functions cap request bodies at 4.5 MB
 
 const ALLOWED_MIME_TYPES = new Set([
   'video/mp4',
@@ -76,6 +78,17 @@ export async function POST(request: Request) {
   if (file.size > MAX_BYTES) {
     return Response.json(
       { error: 'File exceeds the 500 MB size limit.', code: 'FILE_TOO_LARGE' },
+      { status: 413 }
+    );
+  }
+
+  if (isServerlessHost() && file.size > VERCEL_SERVERLESS_SAFE_BYTES) {
+    return Response.json(
+      {
+        error:
+          'Files over 4.4 MB cannot proxy through Vercel Functions (4.5 MB limit). Use /api/upload/init direct browser-to-worker upload.',
+        code: 'PAYLOAD_TOO_LARGE_FOR_SERVERLESS',
+      },
       { status: 413 }
     );
   }

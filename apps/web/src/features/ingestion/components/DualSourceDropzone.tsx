@@ -72,7 +72,7 @@ export function DualSourceDropzone({
       return;
     }
     if (file.size > 500 * 1024 * 1024) {
-      setImportError('File exceeds 500 MB upload limit. Trim or compress large files first.');
+      setImportError('File exceeds the 500 MB in-browser processing limit. Trim or compress large files first.');
       return;
     }
     setImportError(null);
@@ -130,7 +130,7 @@ export function DualSourceDropzone({
           <Upload className="h-4 w-4 shrink-0" />
           <span>Upload Video</span>
           <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-400 font-mono">
-            Cloud
+            Local
           </span>
         </button>
 
@@ -175,16 +175,16 @@ export function DualSourceDropzone({
             className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 accent-cyan-400 shrink-0"
           />
           <span className="leading-snug">
-            I confirm I own or have legal permission to upload and clip this video for remote cloud processing.
+            I confirm I own or have legal permission to load and clip this video for local in-browser processing.
           </span>
         </label>
 
-        {/* TAB 1: LOCAL FILE UPLOAD TO REMOTE WORKER */}
+        {/* TAB 1: LOCAL FILE SELECTION (PROCESSED IN-BROWSER) */}
         {activeTab === 'upload' && (
           <div
             role="button"
             tabIndex={0}
-            aria-label="Select or drop a video file to upload to PulseCut cloud worker"
+            aria-label="Select or drop a video file to process locally in your browser"
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
@@ -220,13 +220,13 @@ export function DualSourceDropzone({
               <span className="text-cyan-400 underline underline-offset-4">browse files</span>
             </h2>
             <p className="text-xs text-slate-400 max-w-md">
-              Supports MP4, MOV, WebM, MKV, and AVI (up to 500 MB on self-hosted workers; serverless hosts may enforce smaller upload caps).
+              Supports MP4, MOV, WebM, MKV, and AVI (up to 500 MB). Files stay in this browser tab for local FFmpeg.wasm processing — nothing is uploaded to a server.
             </p>
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-300">
               <span className="flex items-center gap-1.5 rounded-md bg-slate-800/80 px-2.5 py-1">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                Remote Cloud Processing
+                Local Browser Processing
               </span>
               <span className="flex items-center gap-1.5 rounded-md bg-slate-800/80 px-2.5 py-1">
                 <Sparkles className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
@@ -281,12 +281,12 @@ export function DualSourceDropzone({
                 >
                   <DownloadCloud className="h-4 w-4" />
                   <span>
-                    {urlValidation?.platform === 'youtube' ? 'Open Timestamp Preview' : 'Validate & Queue URL'}
+                    {urlValidation?.platform === 'youtube' ? 'Open Timestamp Preview' : 'Load Video URL'}
                   </span>
                 </button>
               </div>
               <p className="text-[11px] text-slate-400 mt-1.5">
-                YouTube links can only be previewed with timestamp markers (never scraped or downloaded). Upload your own downloaded MP4 or paste a direct HTTPS video file URL for remote clipping.
+                YouTube links open the official embed preview and timestamp EDL studio. Best-effort in-browser stream rendering may need a CORS proxy; for the most reliable result, upload your own downloaded MP4 or paste a direct HTTPS video file URL and clip locally in your browser.
               </p>
             </div>
 
@@ -299,8 +299,8 @@ export function DualSourceDropzone({
                       {urlValidation.platform.toUpperCase()} Link Detected (Terms-Compliant Mode)
                     </p>
                     <p className="text-slate-300 mt-1">
-                      YouTube and platform watch links can only be previewed — PulseCut AI never downloads or rips streams. Click{' '}
-                      <strong>Open Timestamp Preview</strong> to mark clips on the official embed player, then upload your own downloaded MP4 for remote rendering.
+                      YouTube and platform watch links open the official embed preview. Click{' '}
+                      <strong>Open Timestamp Preview</strong> to mark clips, save timestamp markers, and attempt best-effort in-browser stream rendering (may require a CORS proxy). Uploading your own downloaded MP4 is the most reliable way to render clips locally.
                     </p>
                   </div>
                 </div>
@@ -318,7 +318,7 @@ export function DualSourceDropzone({
                 <span>Authorized Media Workflow</span>
               </div>
               <p className="text-xs text-slate-300 leading-relaxed">
-                PulseCut AI strictly respects YouTube and Twitch Terms of Service and does not use scraping bots or bypass DRM. For full remote MP4 rendering, export your own original recording from Creator Studio and upload it here.
+                PulseCut AI respects YouTube and Twitch Terms of Service and does not use scraping bots or bypass DRM. For reliable in-browser MP4 rendering, export your own original recording from Creator Studio and upload it here — files are processed locally on your device.
               </p>
             </div>
 

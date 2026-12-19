@@ -21,7 +21,7 @@ interface PhoneFramePreviewProps {
   captionStyle: CaptionStyleConfig;
   captions?: PreviewCaptionCue[];
   editableCaptions?: boolean;
-  /** True when playing a clip already rendered on the remote worker with burned-in subtitles */
+  /** True when playing a clip already rendered in the browser with burned-in subtitles */
   isRenderedVideo?: boolean;
   safeZonePlatform?: PlatformId | 'none';
   onCaptionPositionChange?: (xPercent: number, yPercent: number) => void;

@@ -32,6 +32,10 @@ interface ClipEditorModalProps {
   maxSourceDuration?: number;
   onClose: () => void;
   onSave: (updatedClip: GeneratedClip, updatedSubtitles?: CustomSubtitleCueInput[]) => void;
+  onBrowserRerender?: (
+    updatedClip: GeneratedClip,
+    updatedSubtitles: CustomSubtitleCueInput[]
+  ) => Promise<GeneratedClip>;
 }
 
 const FONT_OPTIONS = ['Inter', 'Impact', 'Montserrat', 'Arial Black', 'Georgia', 'Rubik'];
@@ -42,6 +46,7 @@ export function ClipEditorModal({
   maxSourceDuration = 3600,
   onClose,
   onSave,
+  onBrowserRerender,
 }: ClipEditorModalProps) {
   if (!clip) return null;
 
@@ -74,10 +79,11 @@ export function ClipEditorModal({
     end: seg.end,
     text: seg.text,
   }));
+  const initialDuration = Math.max(1, Math.round((clip.endTime - clip.startTime) * 10) / 10);
   const [editableCues, setEditableCues] = useState<CustomSubtitleCueInput[]>(
     initialCues.length > 0
       ? initialCues
-      : [{ start: clip.startTime, end: Math.min(clip.endTime, clip.startTime + 4), text: hookText || 'Add your caption text here' }]
+      : [{ start: 0, end: Math.min(initialDuration, 4), text: hookText || 'Add your caption text here' }]
   );
 
   const [isReRendering, setIsReRendering] = useState(false);
@@ -102,69 +108,44 @@ export function ClipEditorModal({
   const handleSave = async () => {
     setRenderError(null);
 
-    // If this clip has a remote worker sourceFilePath (already uploaded), submit real remote re-render
-    if (clip.sourceFilePath) {
+    const updatedClip: GeneratedClip = {
+      ...clip,
+      startTime,
+      endTime,
+      duration,
+      aspectRatio,
+      subtitleThemeId: subtitleTheme,
+      captionStyle,
+      reframeStrategy,
+      cropTimeline: [
+        {
+          timestamp: 0,
+          centerXPercent: cropCenterX,
+          centerYPercent: 50,
+          scale: 1.0,
+        },
+      ],
+      selectedHook: {
+        ...clip.selectedHook,
+        text: hookText,
+      },
+    };
+
+    if (onBrowserRerender) {
       setIsReRendering(true);
       try {
-        const res = await fetch('/api/clips/render', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sourceFilePath: clip.sourceFilePath,
-            projectId: clip.projectId,
-            clipIndex: clip.clipIndex,
-            startTime,
-            endTime,
-            title: clip.mainTopic,
-            hookText,
-            targetAspectRatio: aspectRatio,
-            reframeStrategy,
-            cropCenterX,
-            subtitleThemeId: subtitleTheme,
-            captionStyle,
-            subtitlesOverride: editableCues,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.clip) {
-          throw new Error(data.error || `Remote re-render failed (${res.status})`);
-        }
-        onSave(data.clip, editableCues);
+        const rendered = await onBrowserRerender(updatedClip, editableCues);
+        onSave(rendered, editableCues);
         onClose();
       } catch (err: any) {
-        setRenderError(err?.message || 'Remote worker unavailable for clip re-render.');
+        setRenderError(err?.message || 'Browser re-render failed in FFmpeg.wasm.');
       } finally {
         setIsReRendering(false);
       }
       return;
     }
 
-    // Pre-submit clip plan update (no remote file yet)
-    onSave(
-      {
-        ...clip,
-        startTime,
-        endTime,
-        duration,
-        aspectRatio,
-        subtitleThemeId: subtitleTheme,
-        captionStyle,
-        reframeStrategy,
-        cropTimeline: [
-          {
-            timestamp: 0,
-            centerXPercent: cropCenterX,
-            centerYPercent: 50,
-            scale: 1.0,
-          },
-        ],
-        selectedHook: {
-          ...clip.selectedHook,
-          text: hookText,
-        },
-      },
-      editableCues
-    );
+    onSave(updatedClip, editableCues);
     onClose();
   };
 
@@ -184,7 +165,7 @@ export function ClipEditorModal({
               <span>Customize Short #{clip.clipIndex}</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Drag captions directly on the phone preview, edit dialogue, pick aspect ratio, and {clip.sourceFilePath ? 're-render on the remote cloud worker' : 'save settings for batch render'}.
+              Drag captions directly on the phone preview, edit dialogue, pick aspect ratio, and re-render the clip locally in your browser with FFmpeg.wasm.
             </p>
           </div>
           <button
@@ -512,12 +493,12 @@ export function ClipEditorModal({
             {isReRendering ? (
               <>
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                <span>Rendering on Cloud Worker...</span>
+                <span>Re-rendering in Browser...</span>
               </>
             ) : (
               <>
                 <Check className="h-3.5 w-3.5" />
-                <span>{clip.sourceFilePath ? 'Save & Re-Render on Cloud Worker' : 'Apply Settings to Plan'}</span>
+                <span>{onBrowserRerender ? 'Save & Re-render in Browser' : 'Apply Settings to Plan'}</span>
               </>
             )}
           </button>

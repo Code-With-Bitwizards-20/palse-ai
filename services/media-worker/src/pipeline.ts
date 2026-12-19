@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import {
   calculateClips,
   calculateMultiDurationClips,
+  validateEdlClips,
   generateSmartFilename,
   type JobProgressEvent,
   type JobStage,
@@ -231,11 +232,19 @@ export async function runMediaPipeline(options: PipelineOptions): Promise<Pipeli
 
   let plannedSpecs: CustomClipSpec[];
   if (customClips && customClips.length > 0) {
-    plannedSpecs = customClips.map((c, idx) => ({
-      ...c,
-      clipIndex: c.clipIndex ?? idx + 1,
-      startTime: Math.max(0, Math.min(sourceMetadata.durationSeconds - 0.5, c.startTime)),
-      endTime: Math.max(0.5, Math.min(sourceMetadata.durationSeconds, c.endTime)),
+    const edlCheck = validateEdlClips(customClips, sourceMetadata.durationSeconds);
+    if (!edlCheck.valid) {
+      throw new Error(
+        `Invalid EDL timestamp range: ${edlCheck.errors.map((e) => e.reason).join(' ')}`
+      );
+    }
+    plannedSpecs = edlCheck.normalizedClips.map((norm, idx) => ({
+      ...customClips[idx],
+      clipIndex: norm.clipIndex,
+      startTime: norm.startTime,
+      endTime: norm.endTime,
+      title: norm.title,
+      notes: norm.notes,
     }));
   } else if (clipDurations && clipDurations.length > 0) {
     const multi = calculateMultiDurationClips(

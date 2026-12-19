@@ -11,8 +11,9 @@ import * as stream from 'node:stream';
 import * as dns from 'node:dns/promises';
 import * as net from 'node:net';
 import { detectWorkerHardware, detectedEncoder, checkFfmpegAvailable } from './ffmpeg.js';
+import { probeVideo } from './ffprobe.js';
 import { runMediaPipeline, type PipelineOptions, type PipelineResult } from './pipeline.js';
-import type { JobProgressEvent, GeneratedClip } from '@shorts/shared';
+import { validateEdlClips, type JobProgressEvent, type GeneratedClip } from '@shorts/shared';
 
 // ─────────────────────────── Config ───────────────────────────────────────────
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -52,6 +53,21 @@ interface JobState {
 const jobs = new Map<string, JobState>();
 const sseListeners = new Map<string, Set<http.ServerResponse>>();
 
+interface UploadTicket {
+  token: string;
+  jobId: string;
+  filename: string;
+  expectedSizeBytes: number;
+  maxBytes: number;
+  mimeType?: string;
+  allowedOrigin?: string;
+  expiresAt: number;
+  used: boolean;
+}
+
+const uploadTickets = new Map<string, UploadTicket>();
+const UPLOAD_TICKET_TTL_MS = 10 * 60_000; // 10 minutes single-use window
+
 const ALLOWED_VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv|m4v)$/i;
 const ALLOWED_VIDEO_MIMES = new Set([
   'video/mp4',
@@ -75,24 +91,63 @@ function cleanupDirBestEffort(dir: string | undefined, attemptsLeft = 4): void {
   }
 }
 
-// ─────────────────────────── Auth & CORS ──────────────────────────────────────
-function setCORSHeaders(req: http.IncomingMessage | undefined, res: http.ServerResponse): void {
-  const rawAllowed = (process.env.ALLOWED_ORIGIN || '').trim();
-  if (!rawAllowed || rawAllowed === '*') {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-  } else {
-    const allowedList = rawAllowed.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
-    const reqOrigin = (req?.headers.origin || '').replace(/\/+$/, '');
-    if (reqOrigin && allowedList.includes(reqOrigin)) {
-      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
-      res.setHeader('Vary', 'Origin');
-    } else if (allowedList.length > 0) {
-      res.setHeader('Access-Control-Allow-Origin', allowedList[0]);
-      res.setHeader('Vary', 'Origin');
+function pruneExpiredTickets(): void {
+  const now = Date.now();
+  for (const [token, ticket] of uploadTickets.entries()) {
+    if (ticket.used || now > ticket.expiresAt) {
+      uploadTickets.delete(token);
     }
   }
+}
+
+// ─────────────────────────── Auth & CORS ──────────────────────────────────────
+function getConfiguredAllowedOrigins(): string[] | '*' {
+  const rawAllowed = (process.env.ALLOWED_ORIGIN || '').trim();
+  if (rawAllowed === '*') return '*';
+  const configured = rawAllowed
+    ? rawAllowed.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
+    : [];
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+  if (appUrl && !configured.includes(appUrl)) configured.push(appUrl);
+  return configured;
+}
+
+function isLocalhostOrigin(origin: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+}
+
+function isOriginAllowedForBrowser(reqOrigin: string): boolean {
+  if (!reqOrigin) return true; // Non-browser server-to-server requests do not send Origin
+  const normalized = reqOrigin.replace(/\/+$/, '');
+  const allowed = getConfiguredAllowedOrigins();
+  if (allowed === '*') return true;
+  if (allowed.length > 0) {
+    return allowed.includes(normalized) || (process.env.NODE_ENV !== 'production' && isLocalhostOrigin(normalized));
+  }
+  // When ALLOWED_ORIGIN is unset in local dev, permit localhost/127.0.0.1 only
+  return isLocalhostOrigin(normalized);
+}
+
+function setCORSHeaders(req: http.IncomingMessage | undefined, res: http.ServerResponse): void {
+  const allowed = getConfiguredAllowedOrigins();
+  const reqOrigin = (req?.headers.origin || '').replace(/\/+$/, '');
+
+  if (allowed === '*') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  } else if (reqOrigin && isOriginAllowedForBrowser(reqOrigin)) {
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+    res.setHeader('Vary', 'Origin');
+  } else if (!reqOrigin && Array.isArray(allowed) && allowed.length > 0) {
+    res.setHeader('Access-Control-Allow-Origin', allowed[0]);
+    res.setHeader('Vary', 'Origin');
+  }
+
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Worker-Secret, Range');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, X-Worker-Secret, X-Upload-Token, X-Upload-Filename, Range'
+  );
+  res.setHeader('Access-Control-Max-Age', '600');
 }
 
 function sendJSON(res: http.ServerResponse, status: number, body: unknown, req?: http.IncomingMessage): void {
@@ -401,6 +456,224 @@ async function handleHealth(req: http.IncomingMessage, res: http.ServerResponse)
   }, req);
 }
 
+// ─────────────────────────── Route: POST /api/upload/ticket ──────────────────
+/**
+ * Issues a short-lived, single-use upload token so browsers can stream large MP4s
+ * directly to POST /api/upload/direct without exposing WORKER_SECRET or buffering
+ * video payloads through Vercel serverless functions.
+ */
+async function handleCreateUploadTicket(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  pruneExpiredTickets();
+  try {
+    const body = await readBody(req, 64 * 1024);
+    let payload: any;
+    try { payload = JSON.parse(body.toString('utf8')); }
+    catch { sendError(res, 400, 'Invalid JSON body', 'BAD_REQUEST', req); return; }
+
+    const filename = typeof payload.filename === 'string' ? payload.filename.trim() : '';
+    const sizeBytes = Number(payload.sizeBytes);
+    const mimeType = typeof payload.mimeType === 'string' ? payload.mimeType.split(';')[0].trim().toLowerCase() : '';
+    const origin = typeof payload.origin === 'string' ? payload.origin.trim().replace(/\/+$/, '') : undefined;
+
+    if (!filename) {
+      sendError(res, 400, 'Missing filename.', 'BAD_REQUEST', req);
+      return;
+    }
+    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+      sendError(res, 400, 'Invalid sizeBytes.', 'BAD_REQUEST', req);
+      return;
+    }
+    if (sizeBytes > MAX_UPLOAD_BYTES) {
+      sendError(
+        res,
+        413,
+        `File size exceeds worker limit (${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB).`,
+        'FILE_TOO_LARGE',
+        req
+      );
+      return;
+    }
+    if ((!mimeType || !ALLOWED_VIDEO_MIMES.has(mimeType)) && !ALLOWED_VIDEO_EXTENSIONS.test(filename)) {
+      sendError(res, 415, `Unsupported media type "${mimeType || filename}".`, 'INVALID_MIME_TYPE', req);
+      return;
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const jobId = crypto.randomUUID();
+    const expiresAt = Date.now() + UPLOAD_TICKET_TTL_MS;
+
+    uploadTickets.set(token, {
+      token,
+      jobId,
+      filename,
+      expectedSizeBytes: sizeBytes,
+      maxBytes: MAX_UPLOAD_BYTES,
+      mimeType: mimeType || undefined,
+      allowedOrigin: origin || undefined,
+      expiresAt,
+      used: false,
+    });
+
+    sendJSON(res, 201, {
+      ticket: token,
+      jobId,
+      expiresAt: new Date(expiresAt).toISOString(),
+      maxBytes: MAX_UPLOAD_BYTES,
+    }, req);
+  } catch (err: any) {
+    sendError(res, 500, `Failed to issue upload ticket: ${err.message}`, 'WORKER_ERROR', req);
+  }
+}
+
+// ─────────────────────────── Route: POST /api/upload/direct ──────────────────
+/**
+ * Streaming browser-to-worker upload authenticated via single-use X-Upload-Token.
+ * Writes directly to disk without buffering 500MB in RAM, then verifies with FFprobe.
+ */
+async function handleDirectUpload(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const reqOrigin = (req.headers.origin || '').replace(/\/+$/, '');
+  if (reqOrigin && !isOriginAllowedForBrowser(reqOrigin)) {
+    sendError(res, 403, 'Origin is not permitted for direct upload.', 'ORIGIN_NOT_ALLOWED', req);
+    return;
+  }
+
+  const rawToken = req.headers['x-upload-token'];
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!token) {
+    sendError(res, 401, 'Missing X-Upload-Token.', 'INVALID_UPLOAD_TOKEN', req);
+    return;
+  }
+
+  const ticket = uploadTickets.get(token);
+  if (!ticket) {
+    sendError(res, 401, 'Invalid or expired upload token.', 'INVALID_UPLOAD_TOKEN', req);
+    return;
+  }
+  if (ticket.used) {
+    sendError(res, 403, 'Upload token has already been used.', 'UPLOAD_TOKEN_ALREADY_USED', req);
+    return;
+  }
+  if (Date.now() > ticket.expiresAt) {
+    uploadTickets.delete(token);
+    sendError(res, 401, 'Upload token expired. Request a new upload session.', 'UPLOAD_TOKEN_EXPIRED', req);
+    return;
+  }
+  if (ticket.allowedOrigin && reqOrigin && ticket.allowedOrigin !== reqOrigin) {
+    sendError(res, 403, 'Upload token origin mismatch.', 'ORIGIN_NOT_ALLOWED', req);
+    return;
+  }
+
+  // Enforce single-use atomically before reading stream bytes
+  ticket.used = true;
+  uploadTickets.delete(token);
+
+  const declaredLen = parseInt(req.headers['content-length'] || '0', 10);
+  if (!isNaN(declaredLen) && declaredLen > ticket.maxBytes) {
+    sendError(res, 413, 'Uploaded file exceeds maximum size limit.', 'FILE_TOO_LARGE', req);
+    return;
+  }
+
+  const headerFilename = typeof req.headers['x-upload-filename'] === 'string'
+    ? decodeURIComponent(req.headers['x-upload-filename'])
+    : ticket.filename;
+  const safeFilename = path.basename(headerFilename || ticket.filename || 'upload.mp4').replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  const cleanContentType = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (
+    cleanContentType &&
+    cleanContentType !== 'application/octet-stream' &&
+    !ALLOWED_VIDEO_MIMES.has(cleanContentType) &&
+    !ALLOWED_VIDEO_EXTENSIONS.test(safeFilename)
+  ) {
+    sendError(res, 415, `Unsupported media type "${cleanContentType}".`, 'INVALID_MIME_TYPE', req);
+    return;
+  }
+
+  const uploadDest = path.join(UPLOAD_DIR, 'uploads', ticket.jobId);
+  fs.mkdirSync(uploadDest, { recursive: true });
+  const filePath = path.join(uploadDest, safeFilename);
+  const outStream = fs.createWriteStream(filePath);
+
+  let receivedBytes = 0;
+  let abortedOrOversize = false;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const fail = (err: Error) => {
+        if (abortedOrOversize) return;
+        abortedOrOversize = true;
+        try { outStream.destroy(); } catch { /* ignore */ }
+        reject(err);
+      };
+
+      req.on('aborted', () => fail(new Error('Upload aborted by client.')));
+      req.on('error', (err) => fail(err));
+      outStream.on('error', (err) => fail(err));
+
+      req.on('data', (chunk: Buffer) => {
+        receivedBytes += chunk.length;
+        if (receivedBytes > ticket.maxBytes) {
+          req.destroy();
+          fail(new Error('SIZE_LIMIT_EXCEEDED'));
+          return;
+        }
+        if (!outStream.write(chunk)) {
+          req.pause();
+          outStream.once('drain', () => {
+            if (!req.destroyed) req.resume();
+          });
+        }
+      });
+
+      req.on('end', () => {
+        if (abortedOrOversize) return;
+        outStream.end(() => resolve());
+      });
+    });
+  } catch (err: any) {
+    cleanupDirBestEffort(uploadDest);
+    if (err.message === 'SIZE_LIMIT_EXCEEDED') {
+      sendError(res, 413, 'Uploaded file exceeds maximum size limit.', 'FILE_TOO_LARGE', req);
+    } else {
+      sendError(res, 400, `Streaming upload failed: ${err.message}`, 'UPLOAD_FAILED', req);
+    }
+    return;
+  }
+
+  if (receivedBytes === 0) {
+    cleanupDirBestEffort(uploadDest);
+    sendError(res, 400, 'Empty upload body received.', 'BAD_REQUEST', req);
+    return;
+  }
+
+  try {
+    const metadata = await probeVideo(filePath);
+    if (!metadata.durationSeconds || metadata.durationSeconds <= 0) {
+      cleanupDirBestEffort(uploadDest);
+      sendError(res, 415, 'Uploaded file has zero/unreadable video duration.', 'INVALID_MEDIA', req);
+      return;
+    }
+
+    sendJSON(res, 200, {
+      success: true,
+      filePath,
+      jobId: ticket.jobId,
+      originalName: headerFilename || ticket.filename,
+      sizeBytes: receivedBytes,
+      metadata,
+    }, req);
+  } catch (probeErr: any) {
+    cleanupDirBestEffort(uploadDest);
+    sendError(
+      res,
+      415,
+      `Uploaded file failed FFprobe video stream verification: ${probeErr.message}`,
+      'INVALID_MEDIA',
+      req
+    );
+  }
+}
+
 // ─────────────────────────── Route: POST /api/upload ─────────────────────────
 async function handleUpload(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const jobId = crypto.randomUUID();
@@ -433,11 +706,33 @@ async function handleUpload(req: http.IncomingMessage, res: http.ServerResponse)
     const filePath = path.join(uploadDest, safeFilename);
     fs.writeFileSync(filePath, file.data);
 
+    let metadata;
+    try {
+      metadata = await probeVideo(filePath);
+      if (!metadata.durationSeconds || metadata.durationSeconds <= 0) {
+        cleanupDirBestEffort(uploadDest);
+        sendError(res, 415, 'Uploaded file has zero/unreadable video duration.', 'INVALID_MEDIA', req);
+        return;
+      }
+    } catch (probeErr: any) {
+      cleanupDirBestEffort(uploadDest);
+      sendError(
+        res,
+        415,
+        `Uploaded file failed FFprobe video verification: ${probeErr.message}`,
+        'INVALID_MEDIA',
+        req
+      );
+      return;
+    }
+
     sendJSON(res, 200, {
+      success: true,
       filePath,
       jobId,
       originalName: file.filename,
       sizeBytes: file.data.length,
+      metadata,
     }, req);
   } catch (err: any) {
     cleanupDirBestEffort(uploadDest);
@@ -480,15 +775,43 @@ async function handleCreateJob(req: http.IncomingMessage, res: http.ServerRespon
       return;
     }
 
-    // Security check on local path traversal if provided
+    // Security check on local path traversal + synchronous FFprobe / EDL validation
     if (rawSourcePath) {
       const resolved = path.resolve(rawSourcePath);
       const allowedRoot = path.resolve(UPLOAD_DIR);
       const testSamplePath = path.resolve('test_source_video.mp4');
       if (!resolved.startsWith(allowedRoot) && resolved !== testSamplePath) {
-        // Still allow explicit absolute path within workspace during testing, but reject null bytes / parent tricks
         if (String(rawSourcePath).includes('\0')) {
-          sendError(res, 400, 'Invalid file path.', 'BAD_REQUEST');
+          sendError(res, 400, 'Invalid file path.', 'BAD_REQUEST', req);
+          return;
+        }
+      }
+
+      if (!fs.existsSync(rawSourcePath)) {
+        sendError(res, 404, 'Uploaded source video not found on worker (it may have expired).', 'SOURCE_NOT_FOUND', req);
+        return;
+      }
+
+      if (Array.isArray(customClips) && customClips.length > 0) {
+        try {
+          const meta = await probeVideo(rawSourcePath);
+          const edlCheck = validateEdlClips(customClips, meta.durationSeconds);
+          if (!edlCheck.valid) {
+            sendJSON(
+              res,
+              422,
+              {
+                error: edlCheck.errors.map((e) => e.reason).join(' '),
+                code: 'INVALID_EDL_RANGE',
+                errors: edlCheck.errors,
+                sourceDurationSeconds: meta.durationSeconds,
+              },
+              req
+            );
+            return;
+          }
+        } catch (probeErr: any) {
+          sendError(res, 415, `Source video failed FFprobe inspection: ${probeErr.message}`, 'INVALID_MEDIA', req);
           return;
         }
       }
@@ -959,6 +1282,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   const url = req.url || '/';
 
   if (method === 'OPTIONS') {
+    const reqOrigin = (req.headers.origin || '').replace(/\/+$/, '');
+    if (reqOrigin && !isOriginAllowedForBrowser(reqOrigin)) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
     setCORSHeaders(req, res);
     res.writeHead(204);
     res.end();
@@ -972,9 +1301,20 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     return;
   }
 
-  // Require WORKER_SECRET on processing/download routes when configured
+  // Direct browser streaming upload authenticates with short-lived single-use X-Upload-Token (not WORKER_SECRET)
+  if (method === 'POST' && urlPath === '/api/upload/direct') {
+    await handleDirectUpload(req, res);
+    return;
+  }
+
+  // Require WORKER_SECRET on all other processing/ticket/download routes
   if (!verifyWorkerAuth(req)) {
-    sendError(res, 401, 'Unauthorized: invalid or missing worker secret.', 'UNAUTHORIZED');
+    sendError(res, 401, 'Unauthorized: invalid or missing worker secret.', 'UNAUTHORIZED', req);
+    return;
+  }
+
+  if (method === 'POST' && urlPath === '/api/upload/ticket') {
+    await handleCreateUploadTicket(req, res);
     return;
   }
 
@@ -1050,7 +1390,9 @@ async function main(): Promise<void> {
       );
     }
     if (!process.env.ALLOWED_ORIGIN) {
-      console.warn('[Server] NOTE: ALLOWED_ORIGIN is unset; CORS allows "*". Set ALLOWED_ORIGIN in production.');
+      console.warn(
+        '[Server] NOTE: ALLOWED_ORIGIN is unset; browser CORS restricts direct uploads to localhost/127.0.0.1. Set ALLOWED_ORIGIN to your Vercel domain in production.'
+      );
     }
   });
 

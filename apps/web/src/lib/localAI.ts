@@ -197,7 +197,7 @@ export function generateLocalShortFilename(
   transcript: string,
   clipIndex: number,
   durationSeconds: number,
-  resolution: '1080p' | '2k' | '4k' = '1080p',
+  resolution: '720p' | '1080p' | '2k' | '4k' = '1080p',
   fps: number = 60
 ): string {
   const keywords = extractKeywords(transcript, 4);

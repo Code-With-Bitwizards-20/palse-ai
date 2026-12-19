@@ -20,6 +20,31 @@ export function isWorkerSecretConfigured(): boolean {
   return Boolean(secret && secret !== PLACEHOLDER_SECRET);
 }
 
+export function isServerlessHost(): boolean {
+  return process.env.VERCEL === '1' || process.env.NETLIFY === 'true';
+}
+
+/**
+ * Resolve the browser-reachable base URL of the media worker for direct-to-worker
+ * streaming uploads (bypassing Vercel's 4.5 MB serverless function body limit).
+ * Note: Returns only the worker origin/base URL, NEVER WORKER_SECRET.
+ */
+export function resolvePublicWorkerUrl(serverWorkerUrl: string | null): string | null {
+  const explicitPublic = (process.env.PUBLIC_MEDIA_WORKER_URL || '').trim().replace(/\/+$/, '');
+  if (explicitPublic) {
+    return explicitPublic;
+  }
+  if (!serverWorkerUrl) return null;
+  // Internal Docker service hostnames like http://media-worker:8080 cannot be dialed directly by browsers
+  try {
+    const host = new URL(serverWorkerUrl).hostname.toLowerCase();
+    if (host === 'media-worker' || host === 'worker') return null;
+  } catch {
+    return null;
+  }
+  return serverWorkerUrl;
+}
+
 export function resolveWorkerEndpoint(): WorkerEndpointConfig {
   const configured = (process.env.MEDIA_WORKER_URL || '').trim().replace(/\/+$/, '');
   if (configured) {

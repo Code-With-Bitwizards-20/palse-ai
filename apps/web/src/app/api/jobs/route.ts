@@ -38,6 +38,30 @@ export async function POST(request: Request) {
     );
   }
 
+  // Validate EDL customClips range structure immediately (before queueing)
+  if (payload.customClips !== undefined) {
+    if (!Array.isArray(payload.customClips) || payload.customClips.length === 0) {
+      return Response.json(
+        { error: 'customClips must be a non-empty array when provided.', code: 'INVALID_EDL_RANGE' },
+        { status: 422 }
+      );
+    }
+    for (let i = 0; i < payload.customClips.length; i++) {
+      const c = payload.customClips[i] as Record<string, unknown>;
+      const s = Number(c?.startTime);
+      const e = Number(c?.endTime);
+      if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e <= s || e - s < 0.5) {
+        return Response.json(
+          {
+            error: `Invalid EDL range in clip #${i + 1}: startTime (${c?.startTime}) must be >= 0 and endTime (${c?.endTime}) must be at least 0.5s after startTime.`,
+            code: 'INVALID_EDL_RANGE',
+          },
+          { status: 422 }
+        );
+      }
+    }
+  }
+
   const worker = resolveWorkerEndpoint();
   if (!worker.url) {
     return workerUnavailableResponse(worker.reason);

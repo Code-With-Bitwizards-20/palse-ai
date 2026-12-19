@@ -227,3 +227,122 @@ export function calculateMultiDurationClips(
 
   return results;
 }
+
+export interface EdlClipRangeInput {
+  clipIndex?: number;
+  startTime: number;
+  endTime: number;
+  title?: string;
+  notes?: string;
+}
+
+export interface EdlValidationErrorItem {
+  clipIndex: number;
+  title?: string;
+  reason: string;
+}
+
+export interface ValidatedEdlClip {
+  clipIndex: number;
+  startTime: number;
+  endTime: number;
+  duration: number;
+  title?: string;
+  notes?: string;
+}
+
+export interface EdlValidationResult {
+  valid: boolean;
+  errors: EdlValidationErrorItem[];
+  normalizedClips: ValidatedEdlClip[];
+}
+
+/**
+ * Strictly validate Edit Decision List (EDL) / custom clip ranges against the
+ * source video's actual FFprobe duration without silently moving or truncating ranges.
+ */
+export function validateEdlClips(
+  clips: EdlClipRangeInput[],
+  sourceDurationSeconds: number,
+  toleranceSeconds: number = 0.05
+): EdlValidationResult {
+  const errors: EdlValidationErrorItem[] = [];
+  const normalizedClips: ValidatedEdlClip[] = [];
+
+  if (!Array.isArray(clips) || clips.length === 0) {
+    return {
+      valid: false,
+      errors: [{ clipIndex: 0, reason: 'At least one EDL clip range is required.' }],
+      normalizedClips: [],
+    };
+  }
+
+  if (!Number.isFinite(sourceDurationSeconds) || sourceDurationSeconds <= 0) {
+    return {
+      valid: false,
+      errors: [{ clipIndex: 0, reason: `Invalid source video duration (${sourceDurationSeconds}s).` }],
+      normalizedClips: [],
+    };
+  }
+
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
+    const clipIndex = c.clipIndex ?? i + 1;
+    const startTime = Number(c.startTime);
+    const endTime = Number(c.endTime);
+    const label = c.title ? `"${c.title}"` : `Clip #${clipIndex}`;
+
+    if (!Number.isFinite(startTime) || !Number.isFinite(endTime)) {
+      errors.push({ clipIndex, title: c.title, reason: `${label} has non-numeric timestamps.` });
+      continue;
+    }
+
+    if (startTime < 0) {
+      errors.push({ clipIndex, title: c.title, reason: `${label} start time (${startTime}s) cannot be negative.` });
+      continue;
+    }
+
+    if (endTime <= startTime) {
+      errors.push({
+        clipIndex,
+        title: c.title,
+        reason: `${label} end time (${endTime}s) must be greater than start time (${startTime}s). Zero-length or reversed ranges are rejected.`,
+      });
+      continue;
+    }
+
+    const duration = Math.round((endTime - startTime) * 1000) / 1000;
+    if (duration < 0.5) {
+      errors.push({
+        clipIndex,
+        title: c.title,
+        reason: `${label} duration (${duration}s) is too short; minimum clip length is 0.5s.`,
+      });
+      continue;
+    }
+
+    if (endTime > sourceDurationSeconds + toleranceSeconds) {
+      errors.push({
+        clipIndex,
+        title: c.title,
+        reason: `${label} end time (${endTime.toFixed(2)}s) exceeds uploaded video duration (${sourceDurationSeconds.toFixed(2)}s).`,
+      });
+      continue;
+    }
+
+    normalizedClips.push({
+      clipIndex,
+      startTime,
+      endTime,
+      duration,
+      title: c.title,
+      notes: c.notes,
+    });
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    normalizedClips,
+  };
+}
