@@ -42,7 +42,7 @@ export default function PrivacyPage() {
           How Your Video Is Processed
         </h2>
         <p className="text-sm text-brand-200/90">
-          PulseCut AI processes your video in your browser with FFmpeg.wasm. Your file is not uploaded to an app server. YouTube links are extracted in the browser with yt-dlp through a stateless CORS proxy Worker that you configure. Timestamp markers (EDL) are stored only in your browser&apos;s IndexedDB.
+          PulseCut AI processes your video in your browser with FFmpeg.wasm. Your file is not uploaded to an app server. Timestamp markers are stored only in your browser&apos;s IndexedDB.
         </p>
       </div>
 
@@ -56,7 +56,6 @@ export default function PrivacyPage() {
         </p>
         <ul className="space-y-2 text-sm text-slate-300 pl-4 border-l-2 border-slate-800">
           <li>• Local video files stay on your device and are never uploaded.</li>
-          <li>• YouTube links need a CORS proxy Worker to forward requests; it is stateless and stores no video.</li>
           <li>• Timestamp markers are saved in your browser&apos;s IndexedDB only.</li>
           <li>• Video downloads go from your browser directly to your device.</li>
           <li>• We do not receive, sell, or share your video data.</li>

@@ -4,7 +4,7 @@ import { APP_CONFIG } from '@/config/app';
 export const metadata: Metadata = {
   title: 'Contact Developer — Code With Bitwizards | PulseCut AI',
   description:
-    'Contact Code With Bitwizards for support, CORS proxy Worker setup questions, or custom video clipping pipelines on PulseCut AI.',
+    'Contact Code With Bitwizards for support or custom video clipping pipelines on PulseCut AI.',
   alternates: { canonical: `${APP_CONFIG.url}/contact` },
   openGraph: {
     title: 'Contact PulseCut AI — Code With Bitwizards',

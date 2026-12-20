@@ -13,7 +13,6 @@
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
     "@prisma/client": "^6.4.1",
-    "@project516/yt-dlp-wasm": "^0.9.1",
     "@shorts/platform-presets": "*",
     "@shorts/shared": "*",
     "@shorts/video-config": "*",

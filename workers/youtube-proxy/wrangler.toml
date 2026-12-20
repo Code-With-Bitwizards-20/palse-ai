@@ -1,7 +1,0 @@
-name = "youtube-proxy"
-main = "index.js"
-compatibility_date = "2024-11-01"
-
-# No API key is needed. The Worker is a stateless header-forwarding proxy.
-# Keep this Worker URL out of git secrets: set it in Vercel as
-# NEXT_PUBLIC_YOUTUBE_PROXY_URL.

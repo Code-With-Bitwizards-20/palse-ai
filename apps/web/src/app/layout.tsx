@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(APP_CONFIG.url || 'https://palse-ai-by-code-with-bitwizards.vercel.app'),
   title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
   description:
-    '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
+    '100% browser-based video clipping studio. Upload a local video from your PC and turn it into platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
   keywords: [
     'video to shorts',
     'AI video editor',
@@ -40,7 +40,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
-      '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
+      '100% browser-based video clipping studio. Upload a local video from your PC and turn it into platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
     type: 'website',
     locale: 'en_US',
     siteName: 'PulseCut AI',
@@ -50,7 +50,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
-      '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
+      '100% browser-based video clipping studio. Upload a local video from your PC and turn it into platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
   },
 };
 

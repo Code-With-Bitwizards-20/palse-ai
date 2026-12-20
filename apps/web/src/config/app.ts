@@ -8,7 +8,7 @@ export const APP_CONFIG = {
   shortName: 'PulseCut AI',
   tagline: 'Intelligent AI Clipping Studio for Creators & Gamers',
   description:
-    'Browser-based video clipping studio. Use a YouTube link or a local file, render with FFmpeg.wasm in your browser, then download platform-ready Shorts. Zero backend, zero API keys.',
+    'Browser-based video clipping studio. Upload a video from your PC, render with FFmpeg.wasm in your browser, then download platform-ready Shorts. Zero backend, zero API keys.',
   url: 'https://palse-ai-by-code-with-bitwizards.vercel.app',
   ogImage: '/brand/og-image.png',
   version: '2.5.0',

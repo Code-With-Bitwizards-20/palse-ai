@@ -16,14 +16,14 @@ import {
 export const metadata: Metadata = {
   title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
   description:
-    '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
+    '100% browser-based video clipping studio. Upload a local video from your PC and turn it into platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
   alternates: {
     canonical: 'https://palse-ai-by-code-with-bitwizards.vercel.app',
   },
   openGraph: {
     title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
-      '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
+      '100% browser-based video clipping studio. Upload a local video from your PC and turn it into platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
     url: 'https://palse-ai-by-code-with-bitwizards.vercel.app',
     siteName: 'PulseCut AI',
     type: 'website',
@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
-      '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
+      '100% browser-based video clipping studio. Upload a local video from your PC and turn it into platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
   },
 };
 
@@ -71,7 +71,7 @@ export default function HomePage() {
           </h1>
 
           <p className="mx-auto max-w-2xl text-base sm:text-lg text-slate-200 leading-relaxed font-normal">
-            Upload a local video or paste a YouTube link. Generate 15s, 30s, 60s, and 90s clips in 9:16, 1:1, 4:5, or 16:9. All rendering runs in your browser with FFmpeg.wasm: zero backend, zero database, zero API keys.
+            Upload a local video from your PC. Generate 15s, 30s, 60s, and 90s clips in 9:16, 1:1, 4:5, or 16:9. All rendering runs in your browser with FFmpeg.wasm: zero backend, zero database, zero API keys.
           </p>
 
           {/* Primary Action Buttons */}
@@ -134,7 +134,7 @@ export default function HomePage() {
             </div>
             <h3 className="text-lg font-bold text-white">Pick A Video Source</h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Choose a local video file, or paste a YouTube link to extract streams in your browser through your own CORS proxy Worker.
+              Choose a video file from your PC. The file stays in your browser and never leaves your device.
             </p>
           </div>
 

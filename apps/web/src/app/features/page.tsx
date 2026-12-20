@@ -22,7 +22,7 @@ export const metadata = {
   openGraph: {
     title: 'Features — PulseCut AI Browser Media Studio',
     description:
-      'FFmpeg.wasm browser rendering, smart reframing, draggable subtitle burn-in, and in-browser YouTube extraction.',
+      'FFmpeg.wasm browser rendering, smart reframing, draggable subtitle burn-in, and local file upload.',
     url: `${APP_CONFIG.url}/features`,
     siteName: 'PulseCut AI',
     type: 'website',

@@ -12,9 +12,7 @@ import {
   Trash2,
   Flame,
   ChevronRight,
-  Tv,
   Bot,
-  Link2,
   ServerCrash,
   RotateCcw,
   ArrowRight,
@@ -53,7 +51,6 @@ import {
 } from '@/lib/localAI';
 import { type SubtitleCue, exportToSrt, exportToVtt } from '@/lib/subtitles';
 import { DualSourceDropzone } from '@/features/ingestion/components/DualSourceDropzone';
-import { extractYouTubeVideoId, validateVideoUrl } from '@/features/ingestion/services/url-validator';
 import type { GamingProfile } from '@/lib/gamingClipper';
 import type { CandidateClip } from '@/lib/highlightDetector';
 import { PhoneFramePreview } from '@/components/PhoneFramePreview';
@@ -68,10 +65,6 @@ import {
 import { isAbortError } from '@/lib/corsProxy';
 
 // Lazy-load heavy optional workflows & modals to keep initial Studio load fast
-const YouTubeTimestampStudio = dynamic(
-  () => import('@/components/YouTubeTimestampStudio').then((m) => m.YouTubeTimestampStudio),
-  { ssr: false }
-);
 const FindMomentsModal = dynamic(
   () => import('@/components/FindMomentsModal').then((m) => m.FindMomentsModal),
   { ssr: false }
@@ -111,20 +104,15 @@ interface UploadResult {
 }
 
 type StudioPhase = 'source' | 'options' | 'processing' | 'results';
-type SourceTab = 'upload' | 'url';
 
 const ALL_DURATIONS = [15, 30, 45, 60, 90] as const;
 const FONT_CHOICES = ['Inter', 'Impact', 'Montserrat', 'Arial Black', 'Georgia', 'Rubik'] as const;
-const CORS_PROXY_STORAGE_KEY = 'pulsecut:corsProxy';
 
 export default function StudioPage() {
   const [phase, setPhase] = useState<StudioPhase>('source');
-  const [sourceTab, setSourceTab] = useState<SourceTab>('upload');
 
-  // ── Source / URL State ──
+  // ── Source State ──
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
-  const [urlImportValue, setUrlImportValue] = useState('');
-  const [corsProxy, setCorsProxy] = useState('');
 
   // ── Browser Render State ──
   const [completedClips, setCompletedClips] = useState<GeneratedClip[]>([]);
@@ -216,26 +204,6 @@ export default function StudioPage() {
   const [shorts, setShorts] = useState<ShortItem[]>([]);
   const [activeShortIndex, setActiveShortIndex] = useState<number>(0);
 
-  // ── Source Notice & YouTube Official Embed State ──
-  const [sourceNotice, setSourceNotice] = useState<{
-    type: 'youtube' | 'twitch' | 'vimeo' | 'unsupported' | 'error';
-    title: string;
-    message: string;
-    guidance?: string;
-    code?: string;
-    videoId?: string;
-    videoTitle?: string;
-    author?: string;
-    thumbnailUrl?: string;
-    url?: string;
-  } | null>(null);
-  const [youtubePreviewId, setYoutubePreviewId] = useState<string | null>(null);
-  const [youtubeMetadata, setYoutubeMetadata] = useState<{ title?: string; author?: string; url?: string } | null>(null);
-  const [pendingEdlClips, setPendingEdlClips] = useState<
-    Array<{ startTime: number; endTime: number; title: string; notes?: string }>
-  >([]);
-  const [pendingEdlVideoId, setPendingEdlVideoId] = useState<string | null>(null);
-
   // ── Modals & Inline Rename ──
   const [isFindMomentsOpen, setIsFindMomentsOpen] = useState(false);
   const [editingResultIdx, setEditingResultIdx] = useState<number | null>(null);
@@ -247,55 +215,6 @@ export default function StudioPage() {
 
   const renderAbortRef = useRef<AbortController | null>(null);
   const renderedBlobsRef = useRef<Map<string, Blob>>(new Map());
-
-  // Restore optional CORS proxy from localStorage (used only for remote URL fetching).
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(CORS_PROXY_STORAGE_KEY);
-      if (saved) setCorsProxy(saved);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  useEffect(() => {
-    try {
-      if (corsProxy.trim()) {
-        window.localStorage.setItem(CORS_PROXY_STORAGE_KEY, corsProxy.trim());
-      } else {
-        window.localStorage.removeItem(CORS_PROXY_STORAGE_KEY);
-      }
-    } catch {
-      // ignore
-    }
-  }, [corsProxy]);
-
-  // Honor ?youtubeId=... or ?video=... deep-links directly in Official Timestamp Studio
-  // and restore any IndexedDB-persisted EDL clips without leaving the browser.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const paramId = params.get('youtubeId') || params.get('video');
-    if (paramId && /^[a-zA-Z0-9_-]{11}$/.test(paramId.trim())) {
-      const id = paramId.trim();
-      setYoutubePreviewId(id);
-      setPendingEdlVideoId(id);
-      setYoutubeMetadata({ url: `https://www.youtube.com/watch?v=${id}` });
-      setSourceTab('url');
-      clientProjectStore.getYouTubeEdl(id).then((saved) => {
-        if (saved && Array.isArray(saved.clips) && saved.clips.length > 0) {
-          setPendingEdlClips(
-            saved.clips.map((c) => ({
-              startTime: c.startTime,
-              endTime: c.endTime,
-              title: c.title,
-              notes: c.notes,
-            }))
-          );
-        }
-      });
-    }
-  }, []);
 
   // Revoke object URL on unmount/change
   useEffect(() => {
@@ -521,45 +440,6 @@ export default function StudioPage() {
     });
   }, []);
 
-  // ─── Apply persisted YouTube EDL to Custom Ranges ──
-  const applyPendingEdlToPlan = useCallback(
-    async (authoritativeDur: number) => {
-      let edlToApply = pendingEdlClips;
-      if (edlToApply.length === 0 && pendingEdlVideoId) {
-        const persisted = await clientProjectStore.getYouTubeEdl(pendingEdlVideoId);
-        if (persisted?.clips?.length) {
-          edlToApply = persisted.clips.map((c) => ({
-            startTime: c.startTime,
-            endTime: c.endTime,
-            title: c.title,
-            notes: c.notes,
-          }));
-        }
-      }
-
-      if (edlToApply.length > 0) {
-        const exactEdl = edlToApply.map((c) => ({
-          startTime: c.startTime,
-          endTime: c.endTime,
-          title: c.title,
-          notes: c.notes,
-        }));
-        setCustomRanges(exactEdl);
-        setBatchMode('custom-ranges');
-
-        const edlCheck = validateEdlClips(exactEdl, authoritativeDur);
-        if (!edlCheck.valid) {
-          setWorkerError(
-            `EDL validation failed against media duration (${authoritativeDur.toFixed(2)}s): ${edlCheck.errors
-              .map((e) => e.reason)
-              .join(' ')} Edit the Custom Times below or choose the full-length video.`
-          );
-        }
-      }
-    },
-    [pendingEdlClips, pendingEdlVideoId]
-  );
-
   const probeVideoMetadata = useCallback(
     async (src: string): Promise<{ duration: number; width?: number; height?: number }> => {
       return new Promise((resolve) => {
@@ -604,7 +484,6 @@ export default function StudioPage() {
     async (file: File) => {
       setVideoFile(file);
       setWorkerError(null);
-      setSourceNotice(null);
       completedClips.forEach(revokeClipBlobUrls);
       setCompletedClips([]);
       renderedBlobsRef.current.clear();
@@ -626,110 +505,10 @@ export default function StudioPage() {
       if (meta.width) setVideoWidth(meta.width);
       if (meta.height) setVideoHeight(meta.height);
 
-      await applyPendingEdlToPlan(authoritativeDur);
       setUploadResult({ originalName: file.name, sizeBytes: file.size });
       setPhase('options');
     },
-    [applyPendingEdlToPlan, completedClips, probeVideoMetadata, revokeClipBlobUrls, videoDuration]
-  );
-
-  // ─── URL Import (client-side only: direct media URLs or YouTube preview) ──
-  const handleUrlImport = useCallback(
-    async (overrideUrl?: string) => {
-      const trimmed = (overrideUrl ?? urlImportValue).trim();
-      if (!trimmed) return;
-      if (overrideUrl) setUrlImportValue(trimmed);
-      setWorkerError(null);
-      setSourceNotice(null);
-
-      const ytId = extractYouTubeVideoId(trimmed);
-      if (ytId) {
-        setYoutubePreviewId(ytId);
-        setPendingEdlVideoId(ytId);
-        setYoutubeMetadata({ url: trimmed });
-        setSourceTab('url');
-        if (typeof window !== 'undefined') {
-          const nextUrl = new URL(window.location.href);
-          nextUrl.searchParams.set('youtubeId', ytId);
-          window.history.replaceState({}, '', nextUrl.toString());
-        }
-        return;
-      }
-
-      const validation = validateVideoUrl(trimmed);
-      if (!validation.isValid) {
-        setSourceNotice({
-          type: 'error',
-          title: 'Invalid or blocked video URL',
-          message: validation.errorMessage || 'Please enter a valid public HTTPS video URL.',
-          url: trimmed,
-        });
-        return;
-      }
-
-      if (!validation.isDirectMedia && validation.platform !== 'unknown') {
-        const noticeType =
-          validation.platform === 'youtube'
-            ? 'youtube'
-            : validation.platform === 'twitch'
-              ? 'twitch'
-              : validation.platform === 'vimeo'
-                ? 'vimeo'
-                : 'unsupported';
-        const label =
-          validation.platform === 'x-twitter'
-            ? 'X / Twitter'
-            : validation.platform.charAt(0).toUpperCase() + validation.platform.slice(1);
-        setSourceNotice({
-          type: noticeType,
-          title: `${label} links cannot be fetched directly in your browser`,
-          message:
-            validation.helpMessage ||
-            'Use a direct MP4/WebM/MOV URL or upload the video file directly.',
-          guidance: validation.officialExportInstructions?.length
-            ? validation.officialExportInstructions
-                .map((step, index) => `${index + 1}) ${step}`)
-                .join(' ')
-            : undefined,
-          url: trimmed,
-        });
-        return;
-      }
-
-      setVideoFile(null);
-      setLocalPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
-      completedClips.forEach(revokeClipBlobUrls);
-      setCompletedClips([]);
-      renderedBlobsRef.current.clear();
-      setIsCancelling(false);
-      setJobStatus('');
-      setJobStage('');
-      setJobPercent(0);
-      setClipPercent(undefined);
-
-      const meta = await probeVideoMetadata(trimmed);
-      const authoritativeDur = meta.duration > 0 ? meta.duration : videoDuration > 0 ? videoDuration : 120;
-      setVideoDuration(authoritativeDur);
-      if (meta.width) setVideoWidth(meta.width);
-      if (meta.height) setVideoHeight(meta.height);
-
-      let originalName = 'Remote Video';
-      try {
-        const pathname = new URL(trimmed).pathname;
-        const last = pathname.split('/').filter(Boolean).pop();
-        if (last) originalName = decodeURIComponent(last);
-      } catch {
-        // keep default name
-      }
-
-      await applyPendingEdlToPlan(authoritativeDur);
-      setUploadResult({ urlSource: trimmed, originalName });
-      setPhase('options');
-    },
-    [urlImportValue, applyPendingEdlToPlan, completedClips, probeVideoMetadata, revokeClipBlobUrls, videoDuration]
+    [completedClips, probeVideoMetadata, revokeClipBlobUrls, videoDuration]
   );
 
   // ─── GeneratedClip metadata builder (100% local) ──
@@ -857,7 +636,7 @@ export default function StudioPage() {
   const startBrowserRender = useCallback(async () => {
     const source: Blob | File | string | null = videoFile || uploadResult?.urlSource || null;
     if (!source) {
-      setWorkerError('No source media is loaded. Choose a video file or direct media URL first.');
+      setWorkerError('No source media is loaded. Choose a video file first.');
       return;
     }
     if (shorts.length === 0) {
@@ -920,7 +699,6 @@ export default function StudioPage() {
           fps: enable60Fps ? 60 : 30,
           captions: clipCues.map((cue) => ({ start: cue.start, end: cue.end, text: cue.text })),
           captionStyle: enableCaptions ? captionStyle : undefined,
-          corsProxy: corsProxy.trim() || undefined,
           signal: controller.signal,
           onProgress: (clipProgress, stage) => {
             const clamped = Math.max(0, Math.min(1, clipProgress));
@@ -1001,7 +779,6 @@ export default function StudioPage() {
     cropCenterX,
     enable60Fps,
     captionStyle,
-    corsProxy,
     subtitleThemeId,
     completedClips,
     revokeClipBlobUrls,
@@ -1038,7 +815,6 @@ export default function StudioPage() {
           text: cue.text,
         })),
         captionStyle: updatedClip.captionStyle,
-        corsProxy: corsProxy.trim() || undefined,
       });
 
       revokeClipBlobUrls(updatedClip);
@@ -1082,7 +858,6 @@ export default function StudioPage() {
       resolutionTier,
       cropCenterX,
       enable60Fps,
-      corsProxy,
       revokeClipBlobUrls,
     ]
   );
@@ -1149,7 +924,6 @@ export default function StudioPage() {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
-    setUrlImportValue('');
     setIsCancelling(false);
   };
 
@@ -1168,67 +942,6 @@ export default function StudioPage() {
           Zero-Backend · IndexedDB EDL
         </span>
       </div>
-
-      {/* Source Notice Banner (e.g. YouTube Terms & Timestamp Studio Offer) */}
-      {sourceNotice && (
-        <div
-          role="region"
-          aria-label="Source notice"
-          className="bg-amber-950/80 border-b border-amber-500/40 px-4 py-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
-        >
-          <div className="flex items-start gap-3">
-            <div className="h-9 w-9 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
-              {sourceNotice.type === 'youtube' ? <Tv className="h-5 w-5 text-red-400" /> : <AlertTriangle className="h-5 w-5" />}
-            </div>
-            <div>
-              <p className="text-sm font-bold text-amber-200">{sourceNotice.title}</p>
-              <p className="text-xs text-amber-300/90 mt-0.5 max-w-3xl leading-relaxed">{sourceNotice.message}</p>
-              {sourceNotice.guidance && (
-                <p className="text-[11px] text-slate-300 mt-1 italic">{sourceNotice.guidance}</p>
-              )}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {sourceNotice.type === 'youtube' && sourceNotice.videoId && (
-              <button
-                type="button"
-                onClick={() => {
-                  setYoutubePreviewId(sourceNotice.videoId!);
-                  setYoutubeMetadata({
-                    title: sourceNotice.videoTitle,
-                    author: sourceNotice.author,
-                    url: sourceNotice.url,
-                  });
-                  setSourceTab('url');
-                  setSourceNotice(null);
-                }}
-                className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white transition-all shadow-lg"
-              >
-                <Tv className="h-3.5 w-3.5" />
-                <span>Preview &amp; Save Timestamps</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setSourceTab('upload');
-                setSourceNotice(null);
-              }}
-              className="flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 transition-all"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Upload Original File</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSourceNotice(null)}
-              className="text-xs text-slate-300 hover:text-white px-2 py-1"
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Browser Render Error Banner */}
       {workerError && (
@@ -1368,130 +1081,11 @@ export default function StudioPage() {
             PHASE 1: SOURCE INGESTION
             ════════════════════════════════════════════════════════════════ */}
         {phase === 'source' && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-1">
-              <button
-                type="button"
-                onClick={() => setSourceTab('upload')}
-                className={`flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-t-lg border-b-2 transition-all ${
-                  sourceTab === 'upload'
-                    ? 'border-cyan-400 text-cyan-300'
-                    : 'border-transparent text-slate-400 hover:text-white'
-                }`}
-              >
-                <Upload className="h-4 w-4" />
-                Upload File
-              </button>
-              <button
-                type="button"
-                onClick={() => setSourceTab('url')}
-                className={`flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-t-lg border-b-2 transition-all ${
-                  sourceTab === 'url'
-                    ? 'border-cyan-400 text-cyan-300'
-                    : 'border-transparent text-slate-400 hover:text-white'
-                }`}
-              >
-                <Link2 className="h-4 w-4" />
-                URL / YouTube Link
-              </button>
-            </div>
-
-            {sourceTab === 'upload' ? (
-              <div className="space-y-4">
-                {pendingEdlClips.length > 0 && (
-                  <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-cyan-200">
-                    <span>
-                      <strong>{pendingEdlClips.length} YouTube timestamp marker{pendingEdlClips.length === 1 ? '' : 's'} queued.</strong>{' '}
-                      Upload your own downloaded MP4 below and those exact time ranges will pre-load in Custom Times.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPendingEdlClips([])}
-                      className="text-[11px] text-slate-300 hover:text-white underline"
-                    >
-                      Clear markers
-                    </button>
-                  </div>
-                )}
-                <DualSourceDropzone
-                  onVideoSelected={handleFileSelected}
-                  onUrlSubmitted={(url) => handleUrlImport(url)}
-                  isProcessing={false}
-                />
-                <p className="text-[11px] text-slate-400 text-center">
-                  Your selected file stays in this browser tab for FFmpeg.wasm rendering — nothing is uploaded to a server.
-                </p>
-              </div>
-            ) : youtubePreviewId ? (
-              <YouTubeTimestampStudio
-                videoId={youtubePreviewId}
-                initialTitle={youtubeMetadata?.title}
-                author={youtubeMetadata?.author}
-                url={youtubeMetadata?.url || `https://www.youtube.com/watch?v=${youtubePreviewId}`}
-                onEdlChange={(clips) => {
-                  setPendingEdlVideoId(youtubePreviewId);
-                  setPendingEdlClips(
-                    clips.map((c) => ({
-                      startTime: c.startTime,
-                      endTime: c.endTime,
-                      title: c.title,
-                      notes: c.notes,
-                    }))
-                  );
-                }}
-                onUploadOriginal={(savedClips) => {
-                  setPendingEdlVideoId(youtubePreviewId);
-                  if (Array.isArray(savedClips) && savedClips.length > 0) {
-                    setPendingEdlClips(
-                      savedClips.map((c) => ({
-                        startTime: c.startTime,
-                        endTime: c.endTime,
-                        title: c.title,
-                        notes: c.notes,
-                      }))
-                    );
-                  }
-                  setYoutubePreviewId(null);
-                  setSourceTab('upload');
-                }}
-                onChangeUrl={() => {
-                  setYoutubePreviewId(null);
-                  setUrlImportValue('');
-                }}
-              />
-            ) : (
-              <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-200">
-                  <Link2 className="h-5 w-5 text-cyan-400 shrink-0" />
-                  <span>Import Direct Media URL or Preview YouTube Link</span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Paste a direct MP4/WebM/MOV URL to clip locally in your browser, or paste a YouTube link to open the
-                  official embed preview, timestamp EDL builder, and best-effort in-browser stream rendering.
-                </p>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    id="studio-url-input"
-                    type="url"
-                    aria-label="Direct media URL or YouTube link"
-                    value={urlImportValue}
-                    onChange={(e) => setUrlImportValue(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleUrlImport()}
-                    placeholder="https://mycdn.example.com/video.mp4"
-                    className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleUrlImport()}
-                    disabled={!urlImportValue.trim()}
-                    className="flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-all min-h-[44px]"
-                  >
-                    <ArrowRight className="h-4 w-4" />
-                    <span>Continue</span>
-                  </button>
-                </div>
-              </div>
-            )}
+          <div className="space-y-4">
+            <DualSourceDropzone onVideoSelected={handleFileSelected} isProcessing={false} />
+            <p className="text-[11px] text-slate-400 text-center">
+              Your selected file stays in this browser tab for FFmpeg.wasm rendering — nothing is uploaded to a server.
+            </p>
           </div>
         )}
 
@@ -1507,10 +1101,10 @@ export default function StudioPage() {
                 <Film className="h-5 w-5 text-cyan-400 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-xs sm:text-sm text-white truncate">
-                    {uploadResult.originalName || videoFile?.name || 'Remote Video'}
+                    {uploadResult.originalName || videoFile?.name || 'Local Video'}
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    {videoFile ? 'Local file (in browser memory)' : 'Remote URL (fetched in browser)'} • Duration: {Math.round(videoDuration)}s • {videoWidth}×{videoHeight}
+                    Local file (in browser memory) • Duration: {Math.round(videoDuration)}s • {videoWidth}×{videoHeight}
                   </p>
                 </div>
                 <button
@@ -1522,27 +1116,6 @@ export default function StudioPage() {
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
-
-              {/* CORS proxy for remote media URLs */}
-              {!videoFile && uploadResult.urlSource && (
-                <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                  <label htmlFor="studio-cors-proxy" className="block text-[11px] font-semibold text-slate-300">
-                    CORS Proxy URL (optional, for remote media)
-                  </label>
-                  <input
-                    id="studio-cors-proxy"
-                    type="text"
-                    value={corsProxy}
-                    onChange={(e) => setCorsProxy(e.target.value)}
-                    placeholder="https://your-cors-proxy.example.com/?url="
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
-                  />
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Remote hosts that block cross-origin fetches (CORS) may need a proxy you trust. The browser tries the
-                    direct URL first, then this proxy. Local file uploads never need it. Saved locally in your browser.
-                  </p>
-                </div>
-              )}
 
               {/* Template Presets */}
               <div className="space-y-2">
@@ -1665,12 +1238,6 @@ export default function StudioPage() {
 
                 {batchMode === 'custom-ranges' && (
                   <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                    {pendingEdlVideoId && (
-                      <p className="text-[11px] text-cyan-200/90 bg-cyan-950/30 border border-cyan-500/20 rounded-lg px-2.5 py-1.5 leading-snug">
-                        Loaded saved YouTube EDL markers for <code className="font-mono">{pendingEdlVideoId}</code>.
-                        Bounds are checked against your uploaded MP4&apos;s browser-read duration ({videoDuration.toFixed(1)}s); duration alone does not prove video identity.
-                      </p>
-                    )}
                     {customRanges.map((r, i) => (
                       <div key={i} className="grid grid-cols-12 gap-1.5 items-center text-xs">
                         <input

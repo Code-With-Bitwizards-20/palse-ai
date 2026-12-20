@@ -61,7 +61,7 @@ Browser (Next.js app on Vercel — static assets + client code)
    └─ Blob URL preview + direct MP4 / SRT / VTT download
 ```
 
-No server-side video processing is required. The first FFmpeg render downloads the WASM core from jsDelivr; subsequent runs use the browser cache. YouTube links are extracted in the browser with yt-dlp on Pyodide (`@project516/yt-dlp-wasm`). All extractor requests go through your own free Cloudflare Worker CORS proxy (`workers/youtube-proxy/`); the browser never calls youtube.com directly. Local MP4 upload stays available as the guaranteed fallback.
+No server-side video processing is required. The first FFmpeg render downloads the WASM core from jsDelivr; subsequent runs use the browser cache. You upload a video file from your PC; the file stays in the browser and never leaves your device.
 
 ---
 
@@ -70,8 +70,7 @@ No server-side video processing is required. The first FFmpeg render downloads t
 - **Framework**: Next.js 15 (App Router) + TypeScript
 - **Styling**: Tailwind CSS v3 + custom design system
 - **Video Processing**: `@ffmpeg/ffmpeg` + `@ffmpeg/core` 0.12.10 (FFmpeg.wasm Web Worker, libx264/AAC, drawtext captions)
-- **Browser Persistence**: IndexedDB (projects + YouTube EDL markers), Cache Storage (FFmpeg core), localStorage (optional CORS proxy URL)
-- **YouTube Extraction**: `@project516/yt-dlp-wasm` (yt-dlp on Pyodide in a Web Worker) + free Cloudflare Worker CORS proxy (`workers/youtube-proxy/`)
+- **Browser Persistence**: IndexedDB (projects), Cache Storage (FFmpeg core)
 - **Local Intelligence**: on-device hooks, filename, engagement, and platform metadata generators
 - **Monorepo**: npm workspaces (`apps/web`, `packages/*`, optional legacy `services/media-worker`)
 
@@ -85,9 +84,9 @@ pulsecut-ai/
 │   └── web/                  # Next.js 15 frontend
 │       ├── src/
 │       │   ├── app/          # App Router pages (legacy API routes remain unused by Studio)
-│       │   ├── components/   # Studio UI, YouTubeTimestampStudio, ClipEditorModal, PhoneFramePreview
+│       │   ├── components/   # Studio UI, ClipEditorModal, PhoneFramePreview
 │       │   ├── workers/      # ffmpeg.worker.ts (FFmpeg.wasm Web Worker)
-│       │   ├── lib/          # ffmpegClient, ffmpegTypes, youtubeClient, corsProxy, indexedDBStore, localAI, subtitles
+│       │   ├── lib/          # ffmpegClient, ffmpegTypes, corsProxy, indexedDBStore, localAI, subtitles
 │       │   └── config/       # APP_CONFIG (brand, URLs, navigation)
 │       └── public/           # Favicons, fonts/Anton-Regular.ttf, vendor/ytdl.min.js
 ├── packages/
@@ -135,8 +134,8 @@ The first render downloads the FFmpeg.wasm core from jsDelivr; your browser must
 > **Legacy optional media worker:** `npm run dev:all` still starts the Docker/Node worker setup documented in [DEPLOYMENT.md](DEPLOYMENT.md) for local experiments. The Studio no longer depends on it.
 
 > [!IMPORTANT]
-> **YouTube links and browser limits:**
-> Pasting a `youtube.com/watch` or `youtu.be` URL opens the **Official YouTube Timestamp Studio** with the privacy-enhanced embed player, timestamp markers, IndexedDB persistence (`pulsecut:<videoId>:edl`), JSON export/import, and CSV export. Stream resolution runs in the browser: yt-dlp on Pyodide (`@project516/yt-dlp-wasm`) sends every request through the free CORS proxy Worker in `workers/youtube-proxy/`. Set the Worker URL in `NEXT_PUBLIC_YOUTUBE_PROXY_URL` or paste it in the Studio CORS Proxy field. If no proxy is configured, use the local video file fallback to render clips. Browser-side extraction needs JSPI (Chrome/Edge 137+, Firefox 153+, Safari 27+); older browsers should use local file upload.
+> **Local file upload only:**
+> The Studio accepts a local video file from your PC (MP4, MOV, WebM, MKV, AVI, up to 500 MB). All rendering runs in the browser with FFmpeg.wasm. YouTube link import is not supported.
 
 ---
 
@@ -149,11 +148,8 @@ The Studio is fully browser-side, so a standard Next.js deploy on Vercel's free 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Code-With-Bitwizards-20/palse-ai)
 
 - Root directory / monorepo install is auto-detected by Vercel (`apps/web` Next.js app).
-- **Deploy the free CORS proxy Worker:** run `npm i -g wrangler`, `wrangler login`, then `cd workers/youtube-proxy && wrangler deploy`. Wrangler prints the Worker URL (for example `https://youtube-proxy.<your-subdomain>.workers.dev`). No API key is needed.
-
-- Set `NEXT_PUBLIC_YOUTUBE_PROXY_URL` in Vercel to the deployed Worker URL to enable YouTube link mode. Users can also paste the URL in the Studio CORS Proxy field. Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
-
-- Confirm `npm run build` passes locally, then test both the YouTube link path and the local file upload fallback in the Studio.
+- Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
+- Confirm `npm run build` passes locally, then test local file upload and clip rendering in the Studio.
 
 - Ensure your host serves `apps/web/public/fonts/Anton-Regular.ttf` (included in the repo).
 - The FFmpeg.wasm core is fetched from jsDelivr/unpkg at runtime and cached in the browser's Cache Storage.

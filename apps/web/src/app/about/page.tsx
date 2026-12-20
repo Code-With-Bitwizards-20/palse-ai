@@ -7,12 +7,12 @@ import { APP_CONFIG } from '@/config/app';
 export const metadata: Metadata = {
   title: 'About PulseCut AI — Browser-Based Video to Shorts Architecture',
   description:
-    'Learn how PulseCut AI splits 15s–90s videos, extracts YouTube streams in your browser, and renders MP4 clips with FFmpeg.wasm. Zero backend, zero database, zero API keys.',
+    'Learn how PulseCut AI splits 15s–90s videos and renders MP4 clips with FFmpeg.wasm in your browser. Zero backend, zero database, zero API keys.',
   alternates: { canonical: `${APP_CONFIG.url}/about` },
   openGraph: {
     title: 'About PulseCut AI — Browser-Based Video to Shorts Architecture',
     description:
-      '100% browser-based video clipping with FFmpeg.wasm, in-browser yt-dlp extraction, and local IndexedDB timelines.',
+      '100% browser-based video clipping with FFmpeg.wasm, local file upload, and IndexedDB timelines.',
     url: `${APP_CONFIG.url}/about`,
     siteName: 'PulseCut AI',
     type: 'website',
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'About PulseCut AI — Browser-Based Video to Shorts Architecture',
-    description: 'FFmpeg.wasm browser rendering, browser-side YouTube extraction, and the YouTube Timestamp Studio.',
+    description: 'FFmpeg.wasm browser rendering, local video upload, and in-browser clip rendering.',
   },
 };
 
@@ -35,7 +35,7 @@ export default function AboutPage() {
           Browser-Based Video Editing for Short-Form Creators
         </h1>
         <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-          PulseCut AI runs the full clip workflow in your browser — FFmpeg.wasm rendering, in-browser YouTube stream extraction through a free CORS proxy Worker, timestamp timelines stored in IndexedDB, and smart reframing — with zero backend, zero database, and zero API keys.
+          PulseCut AI runs the full clip workflow in your browser — FFmpeg.wasm rendering, local video upload, timestamp timelines stored in IndexedDB, and smart reframing — with zero backend, zero database, and zero API keys.
         </p>
       </div>
 
@@ -44,7 +44,7 @@ export default function AboutPage() {
           <Cloud className="h-6 w-6 text-brand-400" />
           <h2 className="text-base font-bold text-white">FFmpeg.wasm In The Browser</h2>
           <p className="text-xs text-slate-400 leading-relaxed">
-            All rendering runs on your device in a Web Worker using FFmpeg.wasm. Clips are encoded from your local file or from streams extracted in the browser. No video is sent to an app server and there is no temporary storage to clean up.
+            All rendering runs on your device in a Web Worker using FFmpeg.wasm. Clips are encoded from the video file you upload from your PC. No video is sent to an app server and there is no temporary storage to clean up.
           </p>
         </div>
 
@@ -52,7 +52,7 @@ export default function AboutPage() {
           <ShieldCheck className="h-6 w-6 text-emerald-400" />
           <h2 className="text-base font-bold text-white">Private by Design</h2>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Your video file never leaves your browser. YouTube links require a CORS proxy Worker that forwards requests only and stores nothing. Timestamp timelines stay in your browser&apos;s IndexedDB.
+            Your video file never leaves your browser. Timestamp timelines stay in your browser&apos;s IndexedDB.
           </p>
         </div>
 
@@ -60,7 +60,7 @@ export default function AboutPage() {
           <Zap className="h-6 w-6 text-amber-400" />
           <h2 className="text-base font-bold text-white">Live Render Progress</h2>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Watch each clip move through loading, downloading, and encoding in real time, with instant cancel support. The &quot;Process Clip in Browser&quot; buttons need a loaded stream or a local file first.
+            Watch each clip move through loading, downloading, and encoding in real time, with instant cancel support. The render buttons need a local video file first.
           </p>
         </div>
 
@@ -76,7 +76,7 @@ export default function AboutPage() {
       <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-8 text-center space-y-4">
         <h2 className="text-xl font-bold text-white">Ready to create Shorts in your browser?</h2>
         <p className="text-xs text-slate-400 max-w-md mx-auto">
-          Pick a local video file or paste a YouTube link. No account, no backend, no API keys.
+          Pick a video file from your PC. No account, no backend, no API keys.
         </p>
         <Link
           href="/studio"
