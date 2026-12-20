@@ -4,7 +4,6 @@ import type { FFFSType } from '@ffmpeg/ffmpeg';
 // String value of FFFSType.WORKERFS. Avoids a runtime enum import that the bundler cannot resolve.
 const WORKERFS = 'WORKERFS' as FFFSType;
 import { toBlobURL } from '@ffmpeg/util';
-import { tryWebCodecsRender } from '../lib/fastRender';
 import type {
   AspectRatio,
   BrowserResolution,
@@ -360,17 +359,6 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
     const duration = end - start;
     if (!Number.isFinite(duration) || duration <= 0.05) {
       throw new Error('Invalid clip range: end time must be greater than start time.');
-    }
-
-    // Fast path: native WebCodecs hardware decode/encode (no FFmpeg.wasm).
-    // Returns null when unsupported, then FFmpeg.wasm below handles the clip.
-    const fastOutput = await tryWebCodecsRender(request, (progress, stage) => {
-      postProgress(jobId, progress, stage);
-    });
-    if (fastOutput) {
-      postProgress(jobId, 1, 'MP4 ready for local download.');
-      workerScope.postMessage({ type: 'result', jobId, data: fastOutput }, [fastOutput]);
-      return;
     }
 
     postProgress(jobId, 0.01, 'Loading FFmpeg.wasm core in your browser (first run downloads ~30 MB from CDN)...');

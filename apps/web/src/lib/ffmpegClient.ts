@@ -12,6 +12,7 @@ import type {
   WorkerResponse,
 } from './ffmpegTypes';
 import { buildProxyUrl, isAbortError } from './corsProxy';
+import { tryWebCodecsRender } from './fastRender';
 
 export type {
   AspectRatio,
@@ -464,6 +465,42 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
     captions: options.captions,
     captionStyle: options.captionStyle,
   };
+
+  // Fast path on the main thread: native WebCodecs hardware decode/encode.
+  // Returns null when unsupported, then the FFmpeg.wasm worker handles the clip.
+  if (!audioInput) {
+    try {
+      const fastOutput = await tryWebCodecsRender(
+        {
+          type: 'render',
+          jobId,
+          input: videoInput,
+          backgroundImage,
+          start,
+          end,
+          aspectRatio: options.aspectRatio,
+          resolution: options.resolution || '720p',
+          reframe: options.reframe || 'crop',
+          backgroundLayout: options.backgroundLayout,
+          sourceWidth: options.sourceWidth,
+          sourceHeight: options.sourceHeight,
+          cropCenterX: options.cropCenterX,
+          fps: options.fps,
+          captions: options.captions,
+          captionStyle: options.captionStyle,
+        },
+        (progress, stage) => options.onProgress?.(progress, stage),
+        options.signal
+      );
+      if (fastOutput) {
+        options.onProgress?.(1, 'MP4 ready for local download.');
+        return new Blob([fastOutput], { type: 'video/mp4' });
+      }
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      console.warn('[ffmpegClient] Fast render failed, using FFmpeg.wasm:', error);
+    }
+  }
 
   const slot = await acquireSlot(options.signal);
 

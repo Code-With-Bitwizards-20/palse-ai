@@ -239,21 +239,75 @@ function drawCaptions(
   }
 }
 
+// The hardware path runs on the page main thread (workers cannot load the
+// split library chunks). Limit it to 2 clips at a time so the GPU encoder and
+// memory stay healthy even for large batches.
+const MAX_FAST_CONCURRENT = 2;
+let fastActive = 0;
+const fastWaiters: Array<{ resolve: () => void; signal?: AbortSignal; onAbort?: () => void }> = [];
+
+function acquireFastSlot(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Browser render cancelled.', 'AbortError'));
+  }
+  if (fastActive < MAX_FAST_CONCURRENT) {
+    fastActive += 1;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const waiter: { resolve: () => void; signal?: AbortSignal; onAbort?: () => void } = {
+      resolve,
+      signal,
+    };
+    if (signal) {
+      waiter.onAbort = () => {
+        const index = fastWaiters.indexOf(waiter);
+        if (index >= 0) fastWaiters.splice(index, 1);
+        reject(new DOMException('Browser render cancelled.', 'AbortError'));
+      };
+      signal.addEventListener('abort', waiter.onAbort, { once: true });
+    }
+    fastWaiters.push(waiter);
+  });
+}
+
+function releaseFastSlot(): void {
+  const next = fastWaiters.shift();
+  if (!next) {
+    fastActive = Math.max(0, fastActive - 1);
+    return;
+  }
+  if (next.signal && next.onAbort) next.signal.removeEventListener('abort', next.onAbort);
+  next.resolve();
+}
+
+function abortError(): Error {
+  return new DOMException('Browser render cancelled.', 'AbortError');
+}
+
 export async function tryWebCodecsRender(
   request: WorkerRenderRequest,
-  onProgress: (progress: number, stage?: string) => void
+  onProgress: (progress: number, stage?: string) => void,
+  signal?: AbortSignal
 ): Promise<ArrayBuffer | null> {
+  await acquireFastSlot(signal);
   try {
-    return await runWebCodecsRender(request, onProgress);
+    return await runWebCodecsRender(request, onProgress, signal);
   } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+      throw abortError();
+    }
     console.warn('[fastRender] Hardware path unavailable, using FFmpeg.wasm fallback:', error);
     return null;
+  } finally {
+    releaseFastSlot();
   }
 }
 
 async function runWebCodecsRender(
   request: WorkerRenderRequest,
-  onProgress: (progress: number, stage?: string) => void
+  onProgress: (progress: number, stage?: string) => void,
+  signal?: AbortSignal
 ): Promise<ArrayBuffer | null> {
   if (
     typeof VideoEncoder === 'undefined' ||
@@ -369,7 +423,10 @@ async function runWebCodecsRender(
     let fontFamily = 'Arial, Helvetica, sans-serif';
     if (cues.length > 0) {
       try {
-        const fontSet = (self as unknown as { fonts?: FontFaceSet }).fonts;
+        const fontSet =
+          typeof document !== 'undefined'
+            ? document.fonts
+            : (self as unknown as { fonts?: FontFaceSet }).fonts;
         const fontBytes = await fetchFontBytes();
         const face = new FontFace('PaltCaption', fontBytes as unknown as BufferSource);
         await face.load();
@@ -579,6 +636,7 @@ async function runWebCodecsRender(
     };
 
     for await (const wrapped of sink.canvasesAtTimestamps(sourceTimestamps())) {
+      if (signal?.aborted) throw abortError();
       if (encoderError) throw encoderError;
       if (wrapped && wrapped.canvas) lastSrc = wrapped.canvas;
       encodeFrame(lastSrc, fi);
@@ -632,6 +690,7 @@ async function runWebCodecsRender(
 
       try {
         for await (const sample of audioSink.samples(start, end)) {
+          if (signal?.aborted) throw abortError();
           if (audioError) throw audioError;
           if (!sample) continue;
           const sampleStart = sample.timestamp;
