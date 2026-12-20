@@ -17,8 +17,8 @@ const workerScope = self as unknown as {
 
 const CORE_VERSION = '0.12.10';
 const CORE_BASES = [
-  `https://cdn.jsdelivr.net/npm/@ffmpeg/core@${CORE_VERSION}/dist/esm`,
-  `https://unpkg.com/@ffmpeg/core@${CORE_VERSION}/dist/esm`,
+  `https://cdn.jsdelivr.net/npm/@ffmpeg/core@${CORE_VERSION}/dist/umd`,
+  `https://unpkg.com/@ffmpeg/core@${CORE_VERSION}/dist/umd`,
 ];
 const CORE_CACHE_NAME = 'pulsecut-ffmpeg-core-v1';
 const FONT_URLS = [

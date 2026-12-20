@@ -605,6 +605,7 @@ export default function StudioPage() {
       setVideoFile(file);
       setWorkerError(null);
       setSourceNotice(null);
+      completedClips.forEach(revokeClipBlobUrls);
       setCompletedClips([]);
       renderedBlobsRef.current.clear();
       setIsCancelling(false);
@@ -629,7 +630,7 @@ export default function StudioPage() {
       setUploadResult({ originalName: file.name, sizeBytes: file.size });
       setPhase('options');
     },
-    [applyPendingEdlToPlan, probeVideoMetadata, videoDuration]
+    [applyPendingEdlToPlan, completedClips, probeVideoMetadata, revokeClipBlobUrls, videoDuration]
   );
 
   // ─── URL Import (client-side only: direct media URLs or YouTube preview) ──
@@ -700,6 +701,7 @@ export default function StudioPage() {
         if (prev) URL.revokeObjectURL(prev);
         return null;
       });
+      completedClips.forEach(revokeClipBlobUrls);
       setCompletedClips([]);
       renderedBlobsRef.current.clear();
       setIsCancelling(false);
@@ -727,7 +729,7 @@ export default function StudioPage() {
       setUploadResult({ urlSource: trimmed, originalName });
       setPhase('options');
     },
-    [urlImportValue, applyPendingEdlToPlan, probeVideoMetadata, videoDuration]
+    [urlImportValue, applyPendingEdlToPlan, completedClips, probeVideoMetadata, revokeClipBlobUrls, videoDuration]
   );
 
   // ─── GeneratedClip metadata builder (100% local) ──
