@@ -19,7 +19,7 @@
     "@shorts/video-config": "*",
     "archiver": "^7.0.1",
     "clsx": "^2.1.1",
-    "lucide-react": "^0.475.0",
+    "lucide-react": "^1.93.0",
     "mediabunny": "^1.61.0",
     "mp4-muxer": "^5.2.2",
     "next": "^15.1.7",
