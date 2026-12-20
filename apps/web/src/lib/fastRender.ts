@@ -690,41 +690,53 @@ async function runWebCodecsRender(
 
       try {
         for await (const sample of audioSink.samples(start, end)) {
-          if (signal?.aborted) throw abortError();
-          if (audioError) throw audioError;
-          if (!sample) continue;
-          const sampleStart = sample.timestamp;
-          const sampleEnd = sample.timestamp + sample.duration;
-          if (sampleEnd <= start) continue;
-          if (sampleStart >= end) break;
+          if (!sample) {
+            if (signal?.aborted) throw abortError();
+            if (audioError) throw audioError;
+            continue;
+          }
+          // Always close every AudioSample, also on skip/break/error paths.
+          try {
+            if (signal?.aborted) throw abortError();
+            if (audioError) throw audioError;
+            const sampleStart = sample.timestamp;
+            const sampleEnd = sample.timestamp + sample.duration;
+            if (sampleEnd <= start) continue;
+            if (sampleStart >= end) break;
 
-          let clipped = sample;
-          if (sampleStart < start) {
-            const drop = Math.min(
-              sample.numberOfFrames - 1,
-              Math.round((start - sampleStart) * sample.sampleRate)
-            );
-            if (drop <= 0) continue;
-            clipped = sample.trim(drop);
-          }
-          if (clipped.timestamp + clipped.duration > end) {
-            const keep = Math.round((end - clipped.timestamp) * clipped.sampleRate);
-            if (keep <= 0) {
-              if (clipped !== sample) clipped.close();
-              break;
+            let clipped = sample;
+            if (sampleStart < start) {
+              const drop = Math.min(
+                sample.numberOfFrames - 1,
+                Math.round((start - sampleStart) * sample.sampleRate)
+              );
+              if (drop <= 0) continue;
+              clipped = sample.trim(drop);
             }
-            if (keep < clipped.numberOfFrames) {
-              const trimmed = clipped.trim(0, keep);
-              if (clipped !== sample) clipped.close();
-              clipped = trimmed;
+            if (clipped.timestamp + clipped.duration > end) {
+              const keep = Math.round((end - clipped.timestamp) * clipped.sampleRate);
+              if (keep <= 0) {
+                if (clipped !== sample) clipped.close();
+                break;
+              }
+              if (keep < clipped.numberOfFrames) {
+                const trimmed = clipped.trim(0, keep);
+                if (clipped !== sample) clipped.close();
+                clipped = trimmed;
+              }
             }
+            clipped.setTimestamp(Math.max(0, clipped.timestamp - start));
+            const audioData = clipped.toAudioData();
+            try {
+              audioEncoder.encode(audioData);
+            } finally {
+              audioData.close();
+              if (clipped !== sample) clipped.close();
+            }
+            if (audioEncoder.encodeQueueSize > 24) await waitForQueue(audioEncoder, 8);
+          } finally {
+            sample.close();
           }
-          clipped.setTimestamp(Math.max(0, clipped.timestamp - start));
-          const audioData = clipped.toAudioData();
-          audioEncoder.encode(audioData);
-          audioData.close();
-          if (clipped !== sample) clipped.close();
-          if (audioEncoder.encodeQueueSize > 24) await waitForQueue(audioEncoder, 8);
         }
         if (audioError) throw audioError;
         await audioEncoder.flush();
