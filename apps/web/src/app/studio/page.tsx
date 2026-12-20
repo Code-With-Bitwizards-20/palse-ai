@@ -696,7 +696,7 @@ export default function StudioPage() {
     setJobPercent(0);
     setClipPercent(0);
     setJobStatus('RENDERING');
-    setJobStage('Loading FFmpeg.wasm in your browser (first run downloads ~30 MB core from CDN)...');
+    setJobStage('Starting the fast browser renderer (hardware encoding)...');
     setPhase('processing');
 
     const controller = new AbortController();

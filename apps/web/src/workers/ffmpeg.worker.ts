@@ -4,6 +4,7 @@ import type { FFFSType } from '@ffmpeg/ffmpeg';
 // String value of FFFSType.WORKERFS. Avoids a runtime enum import that the bundler cannot resolve.
 const WORKERFS = 'WORKERFS' as FFFSType;
 import { toBlobURL } from '@ffmpeg/util';
+import { tryWebCodecsRender } from '../lib/fastRender';
 import type {
   AspectRatio,
   BrowserResolution,
@@ -361,6 +362,17 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
       throw new Error('Invalid clip range: end time must be greater than start time.');
     }
 
+    // Fast path: native WebCodecs hardware decode/encode (no FFmpeg.wasm).
+    // Returns null when unsupported, then FFmpeg.wasm below handles the clip.
+    const fastOutput = await tryWebCodecsRender(request, (progress, stage) => {
+      postProgress(jobId, progress, stage);
+    });
+    if (fastOutput) {
+      postProgress(jobId, 1, 'MP4 ready for local download.');
+      workerScope.postMessage({ type: 'result', jobId, data: fastOutput }, [fastOutput]);
+      return;
+    }
+
     postProgress(jobId, 0.01, 'Loading FFmpeg.wasm core in your browser (first run downloads ~30 MB from CDN)...');
     ffmpeg = await ensureFfmpeg();
 
@@ -415,21 +427,22 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
 
     const drawtextChain = buildDrawtextChain(preparedCaptions, captionStyle, fontSize);
     const cropCenterX = clamp(request.cropCenterX ?? 50, 0, 100) / 100;
-    const fpsSuffix = request.fps && request.fps > 0 ? `,fps=${Math.round(request.fps)}` : '';
+    const fpsValue = request.fps && request.fps > 0 ? Math.round(request.fps) : 0;
+    // Drop extra frames BEFORE scaling so the scaler does less work on 60 fps sources.
+    const fpsPrefix = fpsValue > 0 ? `fps=${fpsValue},` : '';
     const scaleCrop = `scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight}:(iw-ow)*${cropCenterX.toFixed(3)}:(ih-oh)*0.5`;
     const roundEven = (value: number) => Math.max(2, Math.floor(value / 2) * 2);
     // Keep the whole source frame (no crop) and force even sizes for yuv420p.
     const scaleFit =
       `scale=${outWidth}:${outHeight}:force_original_aspect_ratio=decrease,setsar=1,` +
       `pad=ceil(iw/2)*2:ceil(ih/2)*2:(ow-iw)/2:(oh-ih)/2:color=black`;
-    const drawtextSuffix = (extraFps: string) => `${extraFps}${drawtextChain ? `,${drawtextChain}` : ''}`;
+    const drawtextSuffix = () => (drawtextChain ? `,${drawtextChain}` : '');
 
-    let simpleFilter = `${scaleCrop}${fpsSuffix}`;
+    let simpleFilter = `${fpsPrefix}${scaleCrop}`;
     let complexFilter: string | null = null;
 
     if (request.reframe === 'fit-image' && backgroundFileName) {
       const bgInputIndex = audioFileName ? 2 : 1;
-      const bgFps = request.fps && request.fps > 0 ? `,fps=${Math.round(request.fps)}` : '';
       const srcW = Number(request.sourceWidth) || 0;
       const srcH = Number(request.sourceHeight) || 0;
       let barHeight = 0;
@@ -442,26 +455,26 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
         // Full landscape video stays in the middle. The whole logo image is fitted
         // (never cropped) into the top bar and the bottom bar on a black frame.
         complexFilter =
-          `[0:v]${scaleFit}[fgs];` +
+          `[0:v]${fpsPrefix}${scaleFit}[fgs];` +
           `[${bgInputIndex}:v]format=rgba,split=2[logoA][logoB];` +
-          `color=c=black:s=${outWidth}x${outHeight}:r=30[bgb];` +
+          `color=c=black:s=${outWidth}x${outHeight}:r=${fpsValue || 30}[bgb];` +
           `[logoA]scale=${outWidth}:${barHeight}:force_original_aspect_ratio=decrease,setsar=1[lt];` +
           `[bgb][lt]overlay=(W-w)/2:(${barHeight}-h)/2[bg1];` +
           `[logoB]scale=${outWidth}:${barHeight}:force_original_aspect_ratio=decrease,setsar=1[lb];` +
           `[bg1][lb]overlay=(W-w)/2:H-${barHeight}+(${barHeight}-h)/2[bg2];` +
-          `[bg2][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1${drawtextSuffix(bgFps)}[vout]`;
+          `[bg2][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1${drawtextSuffix()}[vout]`;
       } else {
         complexFilter =
-          `[0:v]${scaleFit}[fgs];` +
+          `[0:v]${fpsPrefix}${scaleFit}[fgs];` +
           `[${bgInputIndex}:v]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight},setsar=1[bgs];` +
-          `[bgs][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1${drawtextSuffix(bgFps)}[vout]`;
+          `[bgs][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1${drawtextSuffix()}[vout]`;
       }
     } else if (request.reframe === 'fit-blur') {
       complexFilter =
-        `[0:v]split=2[bg][fg];` +
+        `[0:v]${fpsPrefix}split=2[bg][fg];` +
         `[bg]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight},boxblur=20:2[bgb];` +
         `[fg]${scaleFit}[fgs];` +
-        `[bgb][fgs]overlay=(W-w)/2:(H-h)/2${drawtextSuffix(fpsSuffix)}[vout]`;
+        `[bgb][fgs]overlay=(W-w)/2:(H-h)/2${drawtextSuffix()}[vout]`;
     } else if (drawtextChain) {
       simpleFilter = `${simpleFilter},${drawtextChain}`;
     }
@@ -471,12 +484,17 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
       inputArgs.push('-ss', formatNumber(start), '-i', audioFileName);
     }
     if (backgroundFileName) {
-      inputArgs.push('-loop', '1', '-framerate', '30', '-i', backgroundFileName);
+      inputArgs.push('-loop', '1', '-framerate', String(fpsValue || 30), '-i', backgroundFileName);
     }
     inputArgs.push('-t', formatNumber(duration));
 
     const audioMap = audioFileName ? '1:a:0?' : '0:a:0?';
     const args: string[] = [...inputArgs];
+    if (activeThreads > 1) {
+      // Let scaling, blur, overlay and drawtext use all worker threads too.
+      args.push('-filter_threads', String(activeThreads));
+      if (complexFilter) args.push('-filter_complex_threads', String(activeThreads));
+    }
     if (complexFilter) {
       args.push('-filter_complex', complexFilter, '-map', '[vout]');
       args.push('-map', audioMap);

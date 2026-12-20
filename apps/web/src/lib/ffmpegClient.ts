@@ -87,8 +87,12 @@ function isCrossOriginIsolated(): boolean {
  */
 function getPoolSize(): number {
   if (typeof navigator === 'undefined') return 1;
-  if (isCrossOriginIsolated()) return 1;
   const cores = navigator.hardwareConcurrency || 2;
+  if (isCrossOriginIsolated()) {
+    // Each worker now prefers the hardware WebCodecs encoder, so 2 clips can
+    // render side by side. Keep 1 worker on small machines.
+    return cores >= 4 ? 2 : 1;
+  }
   if (cores <= 2) return 1;
   return Math.max(1, Math.min(4, cores - 1));
 }
