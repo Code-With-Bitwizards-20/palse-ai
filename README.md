@@ -135,7 +135,7 @@ The first render downloads the FFmpeg.wasm core from jsDelivr; your browser must
 
 > [!IMPORTANT]
 > **Local file upload only:**
-> The Studio accepts a local video file from your PC (MP4, MOV, WebM, MKV, AVI, up to 500 MB). All rendering runs in the browser with FFmpeg.wasm. YouTube link import is not supported.
+> The Studio accepts a local video file from your PC (MP4, MOV, WebM, MKV, AVI, including large 5 GB+ files). The file is mounted with WORKERFS and read directly from disk, so it is not copied into memory. All rendering runs in the browser with FFmpeg.wasm. YouTube link import is not supported.
 
 ---
 

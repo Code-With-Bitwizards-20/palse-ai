@@ -56,10 +56,6 @@ export function DualSourceDropzone({ onVideoSelected, isProcessing }: DualSource
       setImportError('Please provide a valid video file (.mp4, .mov, .webm, .mkv).');
       return;
     }
-    if (file.size > 500 * 1024 * 1024) {
-      setImportError('File exceeds the 500 MB in-browser processing limit. Trim or compress large files first.');
-      return;
-    }
     setImportError(null);
     onVideoSelected(file);
   };
@@ -118,8 +114,8 @@ export function DualSourceDropzone({ onVideoSelected, isProcessing }: DualSource
             <span className="text-cyan-400 underline underline-offset-4">browse files</span>
           </h2>
           <p className="text-xs text-slate-400 max-w-md">
-            Upload a video file from your PC. Supports MP4, MOV, WebM, MKV, and AVI (up to 500 MB). Files stay in this
-            browser tab for local FFmpeg.wasm processing — nothing is uploaded to a server.
+            Upload a video file from your PC. Supports MP4, MOV, WebM, MKV, and AVI, including large files (5 GB+). The
+            file is read directly from your PC and processed locally with FFmpeg.wasm — nothing is uploaded to a server.
           </p>
 
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-300">

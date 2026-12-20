@@ -27,7 +27,8 @@ export interface CaptionStyleInput {
 
 export interface WorkerFileInput {
   name: string;
-  data: ArrayBuffer;
+  /** Blob/File handle. Sent to the worker by reference and mounted with WORKERFS, so it is never copied into memory. */
+  blob: Blob;
 }
 
 export interface WorkerRenderRequest {

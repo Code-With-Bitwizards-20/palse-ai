@@ -236,10 +236,9 @@ async function obtainSourceFile(
   }
 ): Promise<WorkerFileInput> {
   if (typeof source !== 'string') {
-    options.onProgress?.(0, `Reading ${options.label}...`);
-    const data = await source.arrayBuffer();
+    options.onProgress?.(0, `Preparing ${options.label}...`);
     const name = source instanceof File && source.name ? source.name : options.fallbackName;
-    return { name, data };
+    return { name, blob: source };
   }
 
   const proxy = options.corsProxy?.trim();
@@ -252,7 +251,7 @@ async function obtainSourceFile(
     options.onProgress?.(1, `Using cached ${options.label}.`);
     return {
       name: guessFileName(source, options.fallbackName),
-      data: await cached.arrayBuffer(),
+      blob: cached,
     };
   }
 
@@ -279,15 +278,14 @@ async function obtainSourceFile(
         options.label,
         (p) => options.onProgress?.(p, `Downloading ${options.label} (${Math.round(p * 100)}%)`)
       );
-      const data = await blob.arrayBuffer();
-      if (data.byteLength === 0) {
+      if (blob.size === 0) {
         throw new Error(`${options.label} was empty.`);
       }
       if (blob.size <= MAX_SINGLE_CACHE_BYTES && remoteCacheBytes + blob.size <= MAX_REMOTE_CACHE_BYTES) {
         remoteMediaCache.set(cacheKey, blob);
         remoteCacheBytes += blob.size;
       }
-      return { name: guessFileName(source, options.fallbackName), data };
+      return { name: guessFileName(source, options.fallbackName), blob };
     } catch (error) {
       if (isAbortError(error)) throw error;
       lastError = error;
@@ -368,10 +366,6 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
     captionStyle: options.captionStyle,
   };
 
-  const transfer: Transferable[] = [videoInput.data];
-  if (audioInput) transfer.push(audioInput.data);
-  if (backgroundImage) transfer.push(backgroundImage.data);
-
   return new Promise<Blob>((resolve, reject) => {
     const cleanupAbort = () => {
       options.signal?.removeEventListener('abort', onAbort);
@@ -399,7 +393,8 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
     options.signal?.addEventListener('abort', onAbort, { once: true });
 
     try {
-      instance.postMessage(request, transfer);
+      // Blob/File handles are structured-cloned by reference, so no file bytes are copied here.
+      instance.postMessage(request);
     } catch (error) {
       pendingJobs.delete(jobId);
       cleanupAbort();

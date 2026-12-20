@@ -1,10 +1,11 @@
-import { FFmpeg } from '@ffmpeg/ffmpeg';
+import { FFmpeg, FFFSType } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
 import type {
   AspectRatio,
   BrowserResolution,
   CaptionCue,
   CaptionStyleInput,
+  WorkerFileInput,
   WorkerRenderRequest,
   WorkerRequest,
   WorkerResponse,
@@ -312,6 +313,7 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
   let audioFileName: string | null = null;
   let backgroundFileName: string | null = null;
   const captionFiles: string[] = [];
+  const mountedDirs: string[] = [];
 
   try {
     const start = Math.max(0, Number(request.start) || 0);
@@ -327,21 +329,27 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
     const outWidth = getDimensions(request.aspectRatio, request.resolution).width;
     const outHeight = getDimensions(request.aspectRatio, request.resolution).height;
 
+    const mountInput = async (input: WorkerFileInput, fileName: string): Promise<string> => {
+      const dir = `/mount_${mountedDirs.length}`;
+      await ffmpeg!.createDir(dir).catch(() => undefined);
+      await ffmpeg!.mount(FFFSType.WORKERFS, { blobs: [{ name: fileName, data: input.blob }] }, dir);
+      mountedDirs.push(dir);
+      return `${dir}/${fileName}`;
+    };
+
     const videoExt = safeExtension(request.input.name, 'mp4');
     videoFileName = `input_video.${videoExt}`;
-    postProgress(jobId, 0.03, 'Copying source video into the browser FFmpeg sandbox...');
-    await ffmpeg.writeFile(videoFileName, new Uint8Array(request.input.data));
+    postProgress(jobId, 0.03, 'Mounting source video (reads directly from your PC, no memory copy)...');
+    videoFileName = await mountInput(request.input, videoFileName);
 
     if (request.audioInput) {
       const audioExt = safeExtension(request.audioInput.name, 'm4a');
-      audioFileName = `input_audio.${audioExt}`;
-      await ffmpeg.writeFile(audioFileName, new Uint8Array(request.audioInput.data));
+      audioFileName = await mountInput(request.audioInput, `input_audio.${audioExt}`);
     }
 
     if (request.reframe === 'fit-image' && request.backgroundImage) {
       const bgExt = safeExtension(request.backgroundImage.name, 'png');
-      backgroundFileName = `background_image.${bgExt}`;
-      await ffmpeg.writeFile(backgroundFileName, new Uint8Array(request.backgroundImage.data));
+      backgroundFileName = await mountInput(request.backgroundImage, `background_image.${bgExt}`);
     }
 
     const captionStyle = request.captionStyle || {};
@@ -463,6 +471,18 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
           await ffmpeg.deleteFile(name);
         } catch {
           // File was never created for this job — safe to ignore.
+        }
+      }
+      for (const dir of mountedDirs) {
+        try {
+          await ffmpeg.unmount(dir);
+        } catch {
+          // Mount may already be gone — safe to ignore.
+        }
+        try {
+          await ffmpeg.deleteDir(dir);
+        } catch {
+          // Directory may already be gone — safe to ignore.
         }
       }
     }
