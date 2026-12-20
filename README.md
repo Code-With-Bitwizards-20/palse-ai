@@ -136,7 +136,7 @@ The first render downloads the FFmpeg.wasm core from jsDelivr; your browser must
 
 > [!IMPORTANT]
 > **YouTube links and browser limits:**
-> Pasting a `youtube.com/watch` or `youtu.be` URL opens the **Official YouTube Timestamp Studio** with the privacy-enhanced embed player, timestamp markers, IndexedDB persistence (`pulsecut:<videoId>:edl`), JSON export/import, and CSV export. Best-effort in-browser stream loading is available via a user-supplied CORS proxy; because YouTube blocks most cross-origin browser requests, uploading your own authorized MP4 is the most reliable way to render clips. Direct remote media URLs work when the host sends CORS headers (or through your configured proxy).
+> Pasting a `youtube.com/watch` or `youtu.be` URL opens the **Official YouTube Timestamp Studio** with the privacy-enhanced embed player, timestamp markers, IndexedDB persistence (`pulsecut:<videoId>:edl`), JSON export/import, and CSV export. Stream resolution goes through the server route `/api/youtube/resolve`, which forwards to the free resolver Worker in `workers/youtube-resolver/` (configured with `YOUTUBE_RESOLVER_URL`). The browser never calls youtube.com directly. If no resolver is configured, use the local video file fallback to render clips.
 
 ---
 
@@ -149,8 +149,13 @@ The Studio is fully browser-side, so a standard Next.js deploy on Vercel's free 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Code-With-Bitwizards-20/palse-ai)
 
 - Root directory / monorepo install is auto-detected by Vercel (`apps/web` Next.js app).
-- No required environment variables. Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
-- Ensure your host serves `apps/web/public/fonts/Anton-Regular.ttf` and `apps/web/public/vendor/ytdl.min.js` (both are included in the repo).
+- Set `YOUTUBE_RESOLVER_URL` to the deployed Worker URL (for example `https://youtube-resolver.<your-subdomain>.workers.dev`) to enable YouTube link resolution. Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
+
+- **Deploy the free resolver Worker:** run `cd workers/youtube-resolver`, then `npx wrangler login` and `npx wrangler deploy`. Copy the printed URL into `YOUTUBE_RESOLVER_URL` in Vercel. No API key is needed.
+
+- Confirm `npm run build` passes locally, then test both the YouTube link path and the local file upload fallback in the Studio.
+
+- Ensure your host serves `apps/web/public/fonts/Anton-Regular.ttf` (included in the repo).
 - The FFmpeg.wasm core is fetched from jsDelivr/unpkg at runtime and cached in the browser's Cache Storage.
 
 The older two-service architecture (Vercel + Docker media worker + Postgres/Redis/R2) remains documented in **[DEPLOYMENT.md](DEPLOYMENT.md)** for legacy/self-hosted use only.

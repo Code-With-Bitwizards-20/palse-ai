@@ -448,14 +448,14 @@ export function YouTubeTimestampStudio({
   const handleLoadStream = async () => {
     setIsLoadingStream(true);
     setStreamError(null);
-    setStreamStatus('Resolving YouTube stream URLs in your browser (best-effort)...');
+    setStreamStatus('Resolving YouTube stream URLs via /api/youtube/resolve...');
     try {
       const info = await getYouTubeStreamInfo(url || `https://www.youtube.com/watch?v=${videoId}`, {
-        corsProxy: corsProxy.trim() || undefined,
+        proxyBase: corsProxy.trim() || undefined,
       });
       setStreamInfo(info);
       setStreamStatus(
-        `Stream ready${info.qualityLabel ? ` • ${info.qualityLabel}` : ''}${info.proxied ? ' • via CORS proxy' : ''}${info.hasAudio ? '' : ' • video-only'}`
+        `Stream ready${info.qualityLabel ? ` • ${info.qualityLabel}` : ''} • via resolver${info.hasAudio ? '' : ' • video-only'}`
       );
     } catch (error) {
       const message =
@@ -494,7 +494,7 @@ export function YouTubeTimestampStudio({
     const source = localFile || streamInfo?.videoUrl;
     if (!source) {
       setRenderError(
-        'No source media yet. Click "Load YouTube Stream" (best-effort, may need a CORS proxy) or choose a local video file.'
+        'No source media yet. Load the YouTube stream (needs a configured resolver) or choose a local video file.'
       );
       return;
     }
@@ -632,11 +632,12 @@ export function YouTubeTimestampStudio({
         <div className="flex items-start gap-2.5 rounded-xl bg-slate-950/60 border border-slate-800 p-3 text-xs text-slate-300">
           <Info className="h-4 w-4 text-cyan-400 shrink-0 mt-0.5" />
           <p className="leading-relaxed">
-            <strong>Zero-Backend Browser Mode:</strong> Timestamp markers (EDL) are stored locally in IndexedDB under{' '}
+                            <strong>Zero-Backend Browser Mode:</strong> Timestamp markers (EDL) are stored locally in IndexedDB under{' '}
             <code className="font-mono text-[11px] text-cyan-300">pulsecut:{videoId}:edl</code> and clips are rendered
-            with FFmpeg.wasm on your device — nothing is uploaded to a server. Resolving YouTube streams is
-            best-effort: YouTube blocks cross-origin browser reads, so you may need a CORS proxy (or the local video
-            file fallback). Only process content you own or are authorized to edit.
+            with FFmpeg.wasm on your device — nothing is uploaded to a server. Resolving YouTube streams goes through
+            the server route <code className="font-mono text-[11px]">/api/youtube/resolve</code>, which needs a
+            configured resolver URL. If no resolver is configured, use the local video file fallback. Only process
+            content you own or are authorized to edit.
           </p>
         </div>
       </div>
@@ -660,7 +661,7 @@ export function YouTubeTimestampStudio({
           <div className="lg:col-span-7 space-y-3">
             <div>
               <label htmlFor="yt-cors-proxy" className="block text-[11px] font-semibold text-slate-400 mb-1">
-                CORS Proxy URL (optional, saved locally in your browser)
+                Resolver URL override (optional, defaults to server YOUTUBE_RESOLVER_URL)
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
@@ -668,7 +669,7 @@ export function YouTubeTimestampStudio({
                   type="text"
                   value={corsProxy}
                   onChange={(e) => setCorsProxy(e.target.value)}
-                  placeholder="https://your-cors-proxy.example.com/?url=  or  https://proxy.example.com/"
+                  placeholder="https://youtube-resolver.your-subdomain.workers.dev"
                   className="flex-1 min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
                 />
                 <button
@@ -682,9 +683,9 @@ export function YouTubeTimestampStudio({
                 </button>
               </div>
               <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
-                YouTube and googlevideo.com do not send CORS headers, so a browser can only read them through a proxy
-                you trust. Supports <code className="font-mono">{'{url}'}</code> templates, <code className="font-mono">?url=</code>{' '}
-                query proxies, and prefix proxies (e.g. <code className="font-mono">https://proxy.example.com/</code>).
+                The browser calls <code className="font-mono text-[11px]">/api/youtube/resolve</code> on this origin;
+                the server forwards to the configured resolver. It never calls youtube.com directly. If no resolver is
+                configured, use the local file fallback below.
               </p>
             </div>
 
@@ -706,7 +707,7 @@ export function YouTubeTimestampStudio({
                 </p>
                 <p className="text-emerald-300/80 break-all">
                   Source: {streamInfo.source}
-                  {streamInfo.proxied ? ' via CORS proxy' : ' direct'}
+                  {streamInfo.proxied ? ' via API resolver' : ''}
                   {streamInfo.audioUrl ? ' • separate audio track attached' : streamInfo.hasAudio ? ' • muxed audio' : ' • video only'}
                 </p>
               </div>

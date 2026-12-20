@@ -1,0 +1,6 @@
+name = "youtube-resolver"
+main = "index.js"
+compatibility_date = "2024-11-01"
+
+[vars]
+PIPED_API_BASE = "https://pipedapi.kavin.rocks"

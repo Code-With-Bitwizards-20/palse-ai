@@ -1,20 +1,25 @@
 version: 2
 updates:
-  - package-ecosystem: npm
+  - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: weekly
+      interval: "weekly"
     open-pull-requests-limit: 10
     groups:
-      npm-dependencies:
+      next:
         patterns:
-          - "*"
+          - "next"
+          - "@next/*"
+      npm-dependencies:
         update-types:
-          - minor
-          - patch
+          - "minor"
+          - "patch"
+        exclude-patterns:
+          - "next"
+          - "@next/*"
 
-  - package-ecosystem: docker
+  - package-ecosystem: "docker"
     directory: "/"
     schedule:
-      interval: weekly
+      interval: "weekly"
     open-pull-requests-limit: 5
