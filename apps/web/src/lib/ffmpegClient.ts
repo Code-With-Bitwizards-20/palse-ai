@@ -25,6 +25,8 @@ export interface RenderClipOptions {
   source: Blob | File | string;
   /** Optional separate audio stream (used for adaptive YouTube streams). */
   audioSource?: Blob | File | string;
+  /** Optional image used as the background when reframe is 'fit-image'. */
+  backgroundImage?: Blob | File;
   start: number;
   end: number;
   aspectRatio: AspectRatio;
@@ -334,6 +336,16 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
     });
   }
 
+  let backgroundImage: WorkerFileInput | undefined;
+  if (options.reframe === 'fit-image' && options.backgroundImage) {
+    backgroundImage = await obtainSourceFile(options.backgroundImage, {
+      signal: options.signal,
+      label: 'background image',
+      fallbackName: 'background.png',
+      onProgress: options.onProgress,
+    });
+  }
+
   if (options.signal?.aborted) {
     throw new DOMException('Browser render cancelled.', 'AbortError');
   }
@@ -344,6 +356,7 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
     jobId,
     input: videoInput,
     audioInput,
+    backgroundImage,
     start,
     end,
     aspectRatio: options.aspectRatio,
@@ -357,6 +370,7 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
 
   const transfer: Transferable[] = [videoInput.data];
   if (audioInput) transfer.push(audioInput.data);
+  if (backgroundImage) transfer.push(backgroundImage.data);
 
   return new Promise<Blob>((resolve, reject) => {
     const cleanupAbort = () => {

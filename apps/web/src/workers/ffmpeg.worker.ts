@@ -282,6 +282,10 @@ function buildFileCleanupList(extraNames: string[]): string[] {
   return Array.from(
     new Set([
       'input_video',
+      'background_image.png',
+      'background_image.jpg',
+      'background_image.jpeg',
+      'background_image.webp',
       'input_audio',
       'input_video.mp4',
       'input_video.webm',
@@ -306,6 +310,7 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
   let ffmpeg: FFmpeg | null = null;
   let videoFileName: string | null = null;
   let audioFileName: string | null = null;
+  let backgroundFileName: string | null = null;
   const captionFiles: string[] = [];
 
   try {
@@ -331,6 +336,12 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
       const audioExt = safeExtension(request.audioInput.name, 'm4a');
       audioFileName = `input_audio.${audioExt}`;
       await ffmpeg.writeFile(audioFileName, new Uint8Array(request.audioInput.data));
+    }
+
+    if (request.reframe === 'fit-image' && request.backgroundImage) {
+      const bgExt = safeExtension(request.backgroundImage.name, 'png');
+      backgroundFileName = `background_image.${bgExt}`;
+      await ffmpeg.writeFile(backgroundFileName, new Uint8Array(request.backgroundImage.data));
     }
 
     const captionStyle = request.captionStyle || {};
@@ -364,7 +375,14 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
     let simpleFilter = `${scaleCrop}${fpsSuffix}`;
     let complexFilter: string | null = null;
 
-    if (request.reframe === 'fit-blur') {
+    if (request.reframe === 'fit-image' && backgroundFileName) {
+      const bgInputIndex = audioFileName ? 2 : 1;
+      const bgFps = request.fps && request.fps > 0 ? `,fps=${Math.round(request.fps)}` : '';
+      complexFilter =
+        `[0:v]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=decrease[fgs];` +
+        `[${bgInputIndex}:v]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight}[bgs];` +
+        `[bgs][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1${bgFps}${drawtextChain ? `,${drawtextChain}` : ''}[vout]`;
+    } else if (request.reframe === 'fit-blur') {
       complexFilter =
         `[0:v]split=2[bg][fg];` +
         `[bg]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight},boxblur=20:2[bgb];` +
@@ -378,14 +396,18 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
     if (audioFileName) {
       inputArgs.push('-ss', formatNumber(start), '-i', audioFileName);
     }
+    if (backgroundFileName) {
+      inputArgs.push('-loop', '1', '-framerate', '30', '-i', backgroundFileName);
+    }
     inputArgs.push('-t', formatNumber(duration));
 
+    const audioMap = audioFileName ? '1:a:0?' : '0:a:0?';
     const args: string[] = [...inputArgs];
     if (complexFilter) {
       args.push('-filter_complex', complexFilter, '-map', '[vout]');
-      args.push('-map', audioFileName ? '1:a:0?' : '0:a:0?');
+      args.push('-map', audioMap);
     } else {
-      args.push('-map', '0:v:0', '-map', audioFileName ? '1:a:0?' : '0:a:0?');
+      args.push('-map', '0:v:0', '-map', audioMap);
       args.push('-vf', simpleFilter);
     }
 

@@ -26,6 +26,7 @@ import {
   AlignRight,
   Film,
   Laptop,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   calculateClips,
@@ -78,7 +79,13 @@ const ClipEditorModal = dynamic(
 
 export type ClippingEngineMode = 'ai-clipping' | 'gaming-clipping' | 'find-moments';
 export type BatchGenerationMode = 'multi-duration' | 'sequential' | 'custom-ranges';
-export type ReframeStrategy = 'AI Smart' | 'Gameplay' | 'Face Focus' | 'Center' | 'Fit + Blur';
+export type ReframeStrategy = 'AI Smart' | 'Gameplay' | 'Face Focus' | 'Center' | 'Fit + Blur' | 'Fit + Image';
+
+function toBrowserReframe(strategy: string | undefined): BrowserReframeMode {
+  if (strategy === 'Fit + Image') return 'fit-image';
+  if (strategy === 'Fit + Blur') return 'fit-blur';
+  return 'crop';
+}
 export type EditingStyle = 'Clean' | 'Balanced' | 'High Energy' | 'Extreme';
 export type TemplatePresetId = 'standard' | 'gaming-hud' | 'podcast-split' | 'minimal-clean' | 'bold-viral';
 
@@ -142,7 +149,7 @@ export default function StudioPage() {
   >([
     { startTime: 0, endTime: 30, title: 'Opening Highlight' },
   ]);
-  const [remainderStrategy, setRemainderStrategy] = useState<RemainderStrategy>('ignore');
+  const [remainderStrategy, setRemainderStrategy] = useState<RemainderStrategy>('shorter-final');
 
   // ── Aspect Ratio, Template & Quality ──
   const [templatePreset, setTemplatePreset] = useState<TemplatePresetId>('standard');
@@ -155,6 +162,8 @@ export default function StudioPage() {
   const [subtitleThemeId, setSubtitleThemeId] = useState<SubtitleThemeId>('bold-creator');
   const [enableCaptions, setEnableCaptions] = useState<boolean>(true);
   const [safeZonePreview, setSafeZonePreview] = useState<PlatformId | 'none'>('none');
+  const [backgroundImageFile, setBackgroundImageFile] = useState<File | null>(null);
+  const [backgroundImageUrl, setBackgroundImageUrl] = useState<string | null>(null);
 
   // ── Interactive Draggable Caption Style & Custom Transcript ──
   const [captionStyle, setCaptionStyle] = useState<CaptionStyleConfig>({
@@ -222,6 +231,12 @@ export default function StudioPage() {
       if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
     };
   }, [localPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (backgroundImageUrl) URL.revokeObjectURL(backgroundImageUrl);
+    };
+  }, [backgroundImageUrl]);
 
   // Stop any active browser render and revoke generated blob URLs on unmount.
   useEffect(() => {
@@ -654,6 +669,11 @@ export default function StudioPage() {
       }
     }
 
+    if (reframeStrategy === 'Fit + Image' && !backgroundImageFile) {
+      setWorkerError('Choose a background image first, or pick a different reframing option.');
+      return;
+    }
+
     setWorkerError(null);
     setIsCancelling(false);
     completedClips.forEach(revokeClipBlobUrls);
@@ -686,7 +706,7 @@ export default function StudioPage() {
           end: Math.min(short.duration, cue.end - short.startTime),
           text: cue.text,
         }));
-        const reframeMode: BrowserReframeMode = reframeStrategy === 'Fit + Blur' ? 'fit-blur' : 'crop';
+        const reframeMode: BrowserReframeMode = toBrowserReframe(reframeStrategy);
 
         const blob = await renderClip({
           source,
@@ -695,6 +715,7 @@ export default function StudioPage() {
           aspectRatio: targetAspectRatio,
           resolution: resolutionTier,
           reframe: reframeMode,
+          backgroundImage: reframeMode === 'fit-image' ? backgroundImageFile || undefined : undefined,
           cropCenterX,
           fps: enable60Fps ? 60 : 30,
           captions: clipCues.map((cue) => ({ start: cue.start, end: cue.end, text: cue.text })),
@@ -774,6 +795,7 @@ export default function StudioPage() {
     enableCaptions,
     parsedCustomCues,
     reframeStrategy,
+    backgroundImageFile,
     targetAspectRatio,
     resolutionTier,
     cropCenterX,
@@ -806,7 +828,11 @@ export default function StudioPage() {
         end: updatedClip.endTime,
         aspectRatio: updatedClip.aspectRatio || targetAspectRatio,
         resolution: resolutionTier,
-        reframe: updatedClip.reframeStrategy === 'Fit + Blur' ? 'fit-blur' : 'crop',
+        reframe: toBrowserReframe(updatedClip.reframeStrategy || reframeStrategy),
+        backgroundImage:
+          toBrowserReframe(updatedClip.reframeStrategy || reframeStrategy) === 'fit-image'
+            ? backgroundImageFile || undefined
+            : undefined,
         cropCenterX: updatedClip.cropTimeline?.[0]?.centerXPercent ?? cropCenterX,
         fps: enable60Fps ? 60 : 30,
         captions: cues.map((cue) => ({
@@ -856,6 +882,8 @@ export default function StudioPage() {
       uploadResult,
       targetAspectRatio,
       resolutionTier,
+      reframeStrategy,
+      backgroundImageFile,
       cropCenterX,
       enable60Fps,
       revokeClipBlobUrls,
@@ -921,6 +949,11 @@ export default function StudioPage() {
     setClipPercent(undefined);
     setVideoFile(null);
     setLocalPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setBackgroundImageFile(null);
+    setBackgroundImageUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
@@ -1233,6 +1266,32 @@ export default function StudioPage() {
                         </button>
                       ))}
                     </div>
+                    <div>
+                      <label htmlFor="studio-remainder" className="block text-xs text-slate-300 font-semibold mb-1">
+                        Remaining Seconds at the End
+                      </label>
+                      <select
+                        id="studio-remainder"
+                        value={remainderStrategy}
+                        onChange={(e) => setRemainderStrategy(e.target.value as RemainderStrategy)}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-slate-200"
+                      >
+                        <option value="shorter-final">Auto-create one shorter last clip</option>
+                        <option value="ignore">Skip the remaining seconds</option>
+                        <option value="redistribute">Spread across all clips (equal length)</option>
+                        <option value="controlled-overlap">Add one full-length overlapped clip</option>
+                      </select>
+                      {videoDuration > clipDuration &&
+                        calculateClips(videoDuration, clipDuration, remainderStrategy).remainder > 0 && (
+                          <p className="text-[11px] text-cyan-300 mt-1">
+                            {remainderStrategy === 'shorter-final'
+                              ? `Remaining ${calculateClips(videoDuration, clipDuration, remainderStrategy).remainder}s becomes one extra clip automatically.`
+                              : remainderStrategy === 'ignore'
+                                ? `${calculateClips(videoDuration, clipDuration, remainderStrategy).remainder}s at the end will not be used.`
+                                : `Total clips: ${calculateClips(videoDuration, clipDuration, remainderStrategy).clips.length}.`}
+                          </p>
+                        )}
+                    </div>
                   </div>
                 )}
 
@@ -1353,9 +1412,71 @@ export default function StudioPage() {
                     <option value="Face Focus">Face Focus</option>
                     <option value="Center">Center Crop</option>
                     <option value="Fit + Blur">Fit + Blur BG</option>
+                    <option value="Fit + Image">Fit + Image BG</option>
                   </select>
                 </div>
               </div>
+
+              {/* Background Image for Fit + Image */}
+              {reframeStrategy === 'Fit + Image' && (
+                <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-300">
+                    Background Image
+                  </label>
+                  <p className="text-[11px] text-slate-400">
+                    The video is centered on top of this image. Good for landscape 1920×1080 videos in vertical 9:16 clips.
+                  </p>
+                  {backgroundImageUrl && (
+                    <img
+                      src={backgroundImageUrl}
+                      alt="Selected background image preview"
+                      className="h-20 w-full rounded-lg border border-slate-700 object-cover"
+                    />
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-cyan-300 cursor-pointer">
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      {backgroundImageFile ? 'Change Image' : 'Choose Image'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setBackgroundImageFile(file);
+                          setBackgroundImageUrl((prev) => {
+                            if (prev) URL.revokeObjectURL(prev);
+                            return URL.createObjectURL(file);
+                          });
+                          setWorkerError(null);
+                        }}
+                      />
+                    </label>
+                    {backgroundImageFile && (
+                      <>
+                        <span className="text-[11px] text-slate-300 truncate max-w-[140px]">
+                          {backgroundImageFile.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBackgroundImageFile(null);
+                            setBackgroundImageUrl((prev) => {
+                              if (prev) URL.revokeObjectURL(prev);
+                              return null;
+                            });
+                          }}
+                          className="text-slate-400 hover:text-red-400 p-1"
+                          aria-label="Remove background image"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Horizontal Crop Anchor */}
               <div className="space-y-1">
@@ -1573,6 +1694,7 @@ export default function StudioPage() {
 
                 <PhoneFramePreview
                   videoSrc={activePreviewVideo}
+                  backgroundImageSrc={reframeStrategy === 'Fit + Image' ? backgroundImageUrl || undefined : undefined}
                   aspectRatio={targetAspectRatio}
                   reframeStrategy={reframeStrategy}
                   cropCenterX={cropCenterX}

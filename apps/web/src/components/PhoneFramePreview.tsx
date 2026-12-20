@@ -15,6 +15,7 @@ export interface PreviewCaptionCue {
 
 interface PhoneFramePreviewProps {
   videoSrc?: string;
+  backgroundImageSrc?: string;
   aspectRatio?: AspectRatioOption;
   reframeStrategy?: string;
   cropCenterX?: number;
@@ -32,6 +33,7 @@ const DEFAULT_SAMPLE_CAPTION = 'Drag or use arrow keys to position captions';
 
 export function PhoneFramePreview({
   videoSrc,
+  backgroundImageSrc,
   aspectRatio = '9:16',
   reframeStrategy = 'AI Smart',
   cropCenterX = 50,
@@ -126,7 +128,9 @@ export function PhoneFramePreview({
           ? 'aspect-video max-w-full'
           : 'aspect-[9/16] max-w-[260px] xs:max-w-[280px]';
 
-  const isBlurMode = reframeStrategy === 'Fit + Blur' || reframeStrategy === 'blurred-background';
+  const isImageMode = Boolean(backgroundImageSrc) && reframeStrategy === 'Fit + Image';
+  const isBlurMode =
+    isImageMode || reframeStrategy === 'Fit + Blur' || reframeStrategy === 'blurred-background';
 
   const bgOpacity = captionStyle.backgroundOpacity ?? 0.7;
   const bgHex = captionStyle.backgroundColor || '#000000';
@@ -154,6 +158,14 @@ export function PhoneFramePreview({
 
         {/* Inner Interactive Canvas / Video Container */}
         <div ref={frameRef} className="relative h-full w-full bg-slate-950 overflow-hidden select-none">
+          {isImageMode && backgroundImageSrc && (
+            <img
+              src={backgroundImageSrc}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            />
+          )}
           {videoSrc ? (
             <video
               src={videoSrc}
@@ -169,9 +181,11 @@ export function PhoneFramePreview({
               className={`h-full w-full max-w-full ${
                 isRenderedVideo
                   ? 'object-contain'
-                  : isBlurMode
-                    ? 'object-contain bg-slate-900'
-                    : 'object-cover'
+                  : isImageMode
+                    ? 'relative object-contain'
+                    : isBlurMode
+                      ? 'object-contain bg-slate-900'
+                      : 'object-cover'
               }`}
             />
           ) : (
@@ -181,7 +195,7 @@ export function PhoneFramePreview({
                 {aspectRatio} Phone Frame Preview
               </p>
               <p className="text-[10px] text-slate-500 mt-1">
-                Upload a video or paste a URL to preview framing &amp; captions
+                Upload a video file to preview framing &amp; captions
               </p>
             </div>
           )}

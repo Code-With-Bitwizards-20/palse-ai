@@ -290,6 +290,7 @@ export function ClipEditorModal({
                   <option value="Gameplay">Gameplay / HUD Focus</option>
                   <option value="Face Focus">Face / Speaker Focus</option>
                   <option value="Fit + Blur">Fit + Blurred Letterbox</option>
+                  <option value="Fit + Image">Fit + Background Image</option>
                   <option value="Manual">Manual Pan</option>
                 </select>
               </div>

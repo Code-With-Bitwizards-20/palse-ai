@@ -2,7 +2,7 @@ export type AspectRatio = '9:16' | '1:1' | '4:5' | '16:9';
 
 export type BrowserResolution = '720p' | '1080p';
 
-export type BrowserReframeMode = 'crop' | 'fit-blur';
+export type BrowserReframeMode = 'crop' | 'fit-blur' | 'fit-image';
 
 export interface CaptionCue {
   /** Absolute start time in the source video, in seconds. */
@@ -35,6 +35,7 @@ export interface WorkerRenderRequest {
   jobId: string;
   input: WorkerFileInput;
   audioInput?: WorkerFileInput;
+  backgroundImage?: WorkerFileInput;
   start: number;
   end: number;
   aspectRatio: AspectRatio;
