@@ -52,6 +52,10 @@
 Browser (Next.js app on Vercel — static assets + client code)
    │
    ├─ Local File / Direct Media URL / YouTube Timestamp Studio
+   │      └─ YouTube resolution: @project516/yt-dlp-wasm (ytdl-browser fallback)
+   │
+   ├─ Free Cloudflare Worker CORS proxy (workers/cors-proxy)
+   │      └─ forwards YouTube/googlevideo requests with CORS + Origin/Referer restored
    │
    ├─ Web Worker (FFmpeg.wasm core cached via Cache Storage)
    │      └─ trim • reframe • drawtext captions • H.264/AAC MP4
@@ -61,7 +65,7 @@ Browser (Next.js app on Vercel — static assets + client code)
    └─ Blob URL preview + direct MP4 / SRT / VTT download
 ```
 
-No server-side video processing is required. The first FFmpeg render downloads the ~30 MB WASM core from jsDelivr (with an unpkg fallback); subsequent runs use the browser cache. Remote media URLs are fetched directly when the host allows CORS, or through an optional user-supplied CORS proxy. YouTube stream resolution is best-effort (InnerTube via proxy or `ytdl-browser` with a prefix proxy); local MP4 upload is always the most reliable path.
+No server-side video processing is required. The first FFmpeg render downloads the ~30 MB WASM core from jsDelivr (with an unpkg fallback); subsequent runs use the browser cache. YouTube stream resolution runs in the browser through `@project516/yt-dlp-wasm` (real yt-dlp on Pyodide, with `ytdl-browser` fallback) and requires a user-supplied free Cloudflare Worker CORS proxy; the app never calls a server-side downloader or tries direct browser reads of YouTube. Local MP4 upload is always available and needs no proxy.
 
 ---
 
@@ -70,8 +74,9 @@ No server-side video processing is required. The first FFmpeg render downloads t
 - **Framework**: Next.js 15 (App Router) + TypeScript
 - **Styling**: Tailwind CSS v3 + custom design system
 - **Video Processing**: `@ffmpeg/ffmpeg` + `@ffmpeg/core` 0.12.10 (FFmpeg.wasm Web Worker, libx264/AAC, drawtext captions)
-- **Browser Persistence**: IndexedDB (projects + YouTube EDL markers), Cache Storage (FFmpeg core), localStorage (optional CORS proxy URL)
-- **YouTube Helpers**: `ytdl-browser` (optional, prefix proxy) + InnerTube client-side requests
+- **Browser Persistence**: IndexedDB (projects + YouTube EDL markers), Cache Storage (FFmpeg core), localStorage (Cloudflare Worker CORS proxy URL)
+- **YouTube Helpers**: `@project516/yt-dlp-wasm` (Pyodide/JSPI, required CORS proxy) with `ytdl-browser` fallback
+- **CORS Proxy**: Free Cloudflare Worker in `workers/cors-proxy` (no server API routes or API keys)
 - **Local Intelligence**: on-device hooks, filename, engagement, and platform metadata generators
 - **Monorepo**: npm workspaces (`apps/web`, `packages/*`, optional legacy `services/media-worker`)
 
@@ -87,9 +92,11 @@ pulsecut-ai/
 │       │   ├── app/          # App Router pages (legacy API routes remain unused by Studio)
 │       │   ├── components/   # Studio UI, YouTubeTimestampStudio, ClipEditorModal, PhoneFramePreview
 │       │   ├── workers/      # ffmpeg.worker.ts (FFmpeg.wasm Web Worker)
-│       │   ├── lib/          # ffmpegClient, ffmpegTypes, youtubeClient, corsProxy, indexedDBStore, localAI, subtitles
+│       │   ├── lib/          # ffmpegClient, ffmpegTypes, youtubeProxyClient, youtubeClient, corsProxy, indexedDBStore, localAI, subtitles
 │       │   └── config/       # APP_CONFIG (brand, URLs, navigation)
-│       └── public/           # Favicons, fonts/Anton-Regular.ttf, vendor/ytdl.min.js
+│       └── public/           # Favicons, fonts/Anton-Regular.ttf, vendor/ytdl.min.js, vendor/yt-dlp-wasm/*.whl
+├── workers/
+│   └── cors-proxy/           # Free Cloudflare Worker CORS proxy (index.js + wrangler.toml)
 ├── packages/
 │   ├── shared/               # calculateClips, formatDuration utilities
 │   ├── platform-presets/     # Platform safe zones + aspect ratios
@@ -136,7 +143,22 @@ The first render downloads the FFmpeg.wasm core from jsDelivr; your browser must
 
 > [!IMPORTANT]
 > **YouTube links and browser limits:**
-> Pasting a `youtube.com/watch` or `youtu.be` URL opens the **Official YouTube Timestamp Studio** with the privacy-enhanced embed player, timestamp markers, IndexedDB persistence (`pulsecut:<videoId>:edl`), JSON export/import, and CSV export. Best-effort in-browser stream loading is available via a user-supplied CORS proxy; because YouTube blocks most cross-origin browser requests, uploading your own authorized MP4 is the most reliable way to render clips. Direct remote media URLs work when the host sends CORS headers (or through your configured proxy).
+> Pasting a `youtube.com/watch` or `youtu.be` URL opens the **Official YouTube Timestamp Studio** with the privacy-enhanced embed player, timestamp markers, IndexedDB persistence (`pulsecut:<videoId>:edl`), JSON export/import, and CSV export. YouTube blocks direct browser reads. A free Cloudflare Worker proxy is required—see [Deploy the free CORS proxy](#deploy-the-free-cors-proxy). Paste the deployed Worker URL in the Studio to resolve streams with `yt-dlp-wasm` (or `ytdl-browser` fallback); local video file upload is always available and needs no proxy. Direct remote media URLs work when the host sends CORS headers (or through your configured proxy).
+
+### Deploy the free CORS proxy
+
+The Worker accepts `GET`/`POST` `/?url=<encoded-target>`, forwards headers/body, adds CORS headers, restores `Origin: https://www.youtube.com` and `Referer: https://www.youtube.com/` for YouTube requests, and supports both `yt-dlp-wasm`'s wrapped response protocol and plain media fetches.
+
+From the repository root, run:
+
+```bash
+cd workers/cors-proxy
+npm install --global wrangler
+wrangler login
+wrangler deploy
+```
+
+`wrangler deploy` prints your free `https://<name>.<subdomain>.workers.dev` URL. Paste that base URL into the Studio's required CORS Proxy field. No secrets, database, or paid plan are needed. If you prefer not to install globally, use `npx wrangler login` and `npx wrangler deploy` from the same directory.
 
 ---
 
@@ -149,8 +171,9 @@ The Studio is fully browser-side, so a standard Next.js deploy on Vercel's free 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Code-With-Bitwizards-20/palse-ai)
 
 - Root directory / monorepo install is auto-detected by Vercel (`apps/web` Next.js app).
-- No required environment variables. Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
-- Ensure your host serves `apps/web/public/fonts/Anton-Regular.ttf` and `apps/web/public/vendor/ytdl.min.js` (both are included in the repo).
+- No required environment variables. `MEDIA_WORKER_URL` and `WORKER_SECRET` are legacy-only and are not needed for the Studio or Vercel startup. Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
+- Ensure your host serves `apps/web/public/fonts/Anton-Regular.ttf`, `apps/web/public/vendor/ytdl.min.js`, and `apps/web/public/vendor/yt-dlp-wasm/yt_dlp-2026.12.12-py3-none-any.whl` (all are included in the repo).
+- Deploy the free Cloudflare Worker CORS proxy for YouTube links (see [Deploy the free CORS proxy](#deploy-the-free-cors-proxy)) and paste its URL in the Studio.
 - The FFmpeg.wasm core is fetched from jsDelivr/unpkg at runtime and cached in the browser's Cache Storage.
 
 The older two-service architecture (Vercel + Docker media worker + Postgres/Redis/R2) remains documented in **[DEPLOYMENT.md](DEPLOYMENT.md)** for legacy/self-hosted use only.

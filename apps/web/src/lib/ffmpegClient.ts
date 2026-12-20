@@ -202,6 +202,16 @@ async function fetchWithProgress(
   });
 }
 
+const remoteMediaCache = new Map<string, Blob>();
+const MAX_REMOTE_CACHE_BYTES = 512 * 1024 * 1024;
+const MAX_SINGLE_CACHE_BYTES = 256 * 1024 * 1024;
+let remoteCacheBytes = 0;
+
+export function clearRemoteMediaCache(): void {
+  remoteMediaCache.clear();
+  remoteCacheBytes = 0;
+}
+
 function guessFileName(sourceUrl: string, fallbackName: string): string {
   try {
     const parsed = new URL(sourceUrl);
@@ -231,23 +241,38 @@ async function obtainSourceFile(
   }
 
   const proxy = options.corsProxy?.trim();
-  const candidates: string[] = [source];
+  const cacheKey = `${proxy || 'direct'}|${source}`;
+  const cached = remoteMediaCache.get(cacheKey);
+  if (cached) {
+    if (options.signal?.aborted) {
+      throw new DOMException('Browser render cancelled.', 'AbortError');
+    }
+    options.onProgress?.(1, `Using cached ${options.label}.`);
+    return {
+      name: guessFileName(source, options.fallbackName),
+      data: await cached.arrayBuffer(),
+    };
+  }
+
+  const candidates: Array<{ url: string; viaProxy: boolean }> = [];
   if (proxy) {
-    const proxied = buildProxyUrl(proxy, source);
-    if (proxied !== source) candidates.push(proxied);
+    candidates.push({ url: buildProxyUrl(proxy, source), viaProxy: true });
+  } else {
+    candidates.push({ url: source, viaProxy: false });
   }
 
   let lastError: unknown = null;
   for (let i = 0; i < candidates.length; i += 1) {
     const candidate = candidates[i];
-    const viaProxy = i > 0;
     options.onProgress?.(
       0,
-      viaProxy ? `Fetching ${options.label} through CORS proxy...` : `Fetching ${options.label}...`
+      candidate.viaProxy
+        ? `Fetching ${options.label} through CORS proxy...`
+        : `Fetching ${options.label}...`
     );
     try {
       const blob = await fetchWithProgress(
-        candidate,
+        candidate.url,
         { signal: options.signal },
         options.label,
         (p) => options.onProgress?.(p, `Downloading ${options.label} (${Math.round(p * 100)}%)`)
@@ -255,6 +280,10 @@ async function obtainSourceFile(
       const data = await blob.arrayBuffer();
       if (data.byteLength === 0) {
         throw new Error(`${options.label} was empty.`);
+      }
+      if (blob.size <= MAX_SINGLE_CACHE_BYTES && remoteCacheBytes + blob.size <= MAX_REMOTE_CACHE_BYTES) {
+        remoteMediaCache.set(cacheKey, blob);
+        remoteCacheBytes += blob.size;
       }
       return { name: guessFileName(source, options.fallbackName), data };
     } catch (error) {
@@ -264,8 +293,8 @@ async function obtainSourceFile(
   }
 
   const proxyHint = proxy
-    ? 'The configured CORS proxy also failed — try a different proxy URL or upload the video file directly.'
-    : 'Paste a CORS proxy URL above or upload the video file directly instead.';
+    ? 'Verify your Cloudflare Worker URL is deployed, reachable, and forwarding the target media URL, or choose a local video file instead.'
+    : 'Paste your required Cloudflare Worker CORS proxy URL above or upload the video file directly instead.';
   const detail = lastError instanceof Error ? ` (${lastError.message})` : '';
   throw new Error(
     `Could not read ${options.label} in the browser. Remote media hosts often block cross-origin reads (CORS). ${proxyHint}${detail}`

@@ -28,11 +28,14 @@ import {
 } from 'lucide-react';
 import { clientProjectStore, SavedYouTubeEdlRecord } from '@/lib/indexedDBStore';
 import {
-  getYouTubeStreamInfo,
+  normalizeYouTubeProxyUrl,
+  resolveYouTubeStream,
   YouTubeExtractionError,
-  type YouTubeStreamInfo,
-} from '@/lib/youtubeClient';
+  YOUTUBE_PROXY_REQUIRED_MESSAGE,
+  type ResolvedYouTubeStream,
+} from '@/lib/youtubeProxyClient';
 import {
+  clearRemoteMediaCache,
   renderClip,
   terminateFfmpegWorker,
   type AspectRatio,
@@ -162,7 +165,7 @@ export function YouTubeTimestampStudio({
 
   // Stream resolution / CORS proxy state
   const [corsProxy, setCorsProxy] = useState('');
-  const [streamInfo, setStreamInfo] = useState<YouTubeStreamInfo | null>(null);
+  const [streamInfo, setStreamInfo] = useState<ResolvedYouTubeStream | null>(null);
   const [isLoadingStream, setIsLoadingStream] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [streamStatus, setStreamStatus] = useState<string>('');
@@ -181,6 +184,7 @@ export function YouTubeTimestampStudio({
   const localFileInputRef = useRef<HTMLInputElement>(null);
   const importEdlInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const resolutionControllerRef = useRef<AbortController | null>(null);
   const renderedBlobsRef = useRef<Map<string, Blob>>(new Map());
   const renderedUrlsRef = useRef<Map<string, string>>(new Map());
 
@@ -214,9 +218,11 @@ export function YouTubeTimestampStudio({
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      resolutionControllerRef.current?.abort();
       renderedUrlsRef.current.forEach((blobUrl) => URL.revokeObjectURL(blobUrl));
       renderedUrlsRef.current.clear();
       renderedBlobsRef.current.clear();
+      clearRemoteMediaCache();
     };
   }, []);
 
@@ -445,19 +451,53 @@ export function YouTubeTimestampStudio({
     downloadBlob(blob, `pulsecut_${videoId}_timestamps.csv`);
   };
 
+  const describeStreamReady = (info: ResolvedYouTubeStream): string => {
+    return `Stream ready${info.qualityLabel ? ` • ${info.qualityLabel}` : ''} • via ${info.source} through CORS proxy${info.hasAudio ? '' : ' • video-only'}`;
+  };
+
   const handleLoadStream = async () => {
-    setIsLoadingStream(true);
     setStreamError(null);
-    setStreamStatus('Resolving YouTube stream URLs in your browser (best-effort)...');
+    const proxy = corsProxy.trim();
+    if (!proxy) {
+      setStreamError(YOUTUBE_PROXY_REQUIRED_MESSAGE);
+      setStreamStatus('');
+      return;
+    }
+
+    let normalizedProxy: string;
     try {
-      const info = await getYouTubeStreamInfo(url || `https://www.youtube.com/watch?v=${videoId}`, {
-        corsProxy: corsProxy.trim() || undefined,
-      });
-      setStreamInfo(info);
-      setStreamStatus(
-        `Stream ready${info.qualityLabel ? ` • ${info.qualityLabel}` : ''}${info.proxied ? ' • via CORS proxy' : ''}${info.hasAudio ? '' : ' • video-only'}`
-      );
+      normalizedProxy = normalizeYouTubeProxyUrl(proxy);
     } catch (error) {
+      setStreamError(error instanceof Error ? error.message : YOUTUBE_PROXY_REQUIRED_MESSAGE);
+      setStreamStatus('');
+      return;
+    }
+
+    resolutionControllerRef.current?.abort();
+    const controller = new AbortController();
+    resolutionControllerRef.current = controller;
+    setIsLoadingStream(true);
+    setStreamStatus('Loading yt-dlp-wasm in your browser...');
+
+    try {
+      const info = await resolveYouTubeStream(
+        url || `https://www.youtube.com/watch?v=${videoId}`,
+        normalizedProxy,
+        {
+          signal: controller.signal,
+          onStage: (stage) => {
+            if (!controller.signal.aborted) setStreamStatus(stage);
+          },
+        }
+      );
+      if (controller.signal.aborted) return;
+      setStreamInfo(info);
+      setStreamStatus(describeStreamReady(info));
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) {
+        setStreamStatus('Stream lookup cancelled.');
+        return;
+      }
       const message =
         error instanceof YouTubeExtractionError
           ? error.message
@@ -467,7 +507,10 @@ export function YouTubeTimestampStudio({
       setStreamError(message);
       setStreamStatus('');
     } finally {
-      setIsLoadingStream(false);
+      if (resolutionControllerRef.current === controller) {
+        resolutionControllerRef.current = null;
+        setIsLoadingStream(false);
+      }
     }
   };
 
@@ -475,12 +518,18 @@ export function YouTubeTimestampStudio({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    resolutionControllerRef.current?.abort();
+    clearRemoteMediaCache();
     setLocalFile(file);
     setRenderError(null);
     setStreamError(null);
   };
 
   const abortActiveRender = () => {
+    const resolutionController = resolutionControllerRef.current;
+    resolutionControllerRef.current = null;
+    resolutionController?.abort();
+    if (resolutionController) setIsLoadingStream(false);
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
@@ -491,12 +540,23 @@ export function YouTubeTimestampStudio({
     if (targetClips.length === 0) return;
     setRenderError(null);
 
-    const source = localFile || streamInfo?.videoUrl;
-    if (!source) {
-      setRenderError(
-        'No source media yet. Click "Load YouTube Stream" (best-effort, may need a CORS proxy) or choose a local video file.'
-      );
+    const proxy = corsProxy.trim();
+    if (!localFile && !proxy) {
+      setStreamError(YOUTUBE_PROXY_REQUIRED_MESSAGE);
+      setRenderError(YOUTUBE_PROXY_REQUIRED_MESSAGE);
       return;
+    }
+
+    let normalizedProxy: string | undefined;
+    if (!localFile) {
+      try {
+        normalizedProxy = normalizeYouTubeProxyUrl(proxy);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : YOUTUBE_PROXY_REQUIRED_MESSAGE;
+        setStreamError(message);
+        setRenderError(message);
+        return;
+      }
     }
 
     abortActiveRender();
@@ -506,23 +566,54 @@ export function YouTubeTimestampStudio({
     const jobKey = targetClips.length === 1 ? targetClips[0].id : '__all__';
     setProcessingClipId(jobKey);
     setRenderProgress(0);
-    setRenderStage('Preparing browser FFmpeg...');
+    setRenderStage(
+      localFile ? 'Preparing browser FFmpeg...' : 'Resolving YouTube stream through your CORS proxy...'
+    );
+    let startedStreamLookup = false;
 
     try {
+      let activeStream = streamInfo;
+      if (!localFile && !activeStream) {
+        startedStreamLookup = true;
+        setIsLoadingStream(true);
+        setStreamError(null);
+        activeStream = await resolveYouTubeStream(
+          url || `https://www.youtube.com/watch?v=${videoId}`,
+          normalizedProxy as string,
+          {
+            signal: controller.signal,
+            onStage: (stage) => {
+              if (!controller.signal.aborted) setRenderStage(stage);
+            },
+          }
+        );
+        if (controller.signal.aborted) throw new DOMException('Render cancelled.', 'AbortError');
+        setStreamInfo(activeStream);
+        setStreamStatus(describeStreamReady(activeStream));
+      }
+
+      const source = localFile || activeStream?.videoUrl;
+      if (!source) {
+        setRenderError(
+          'No source media available. Click "Load YouTube Stream" with your CORS proxy or choose a local video file.'
+        );
+        return;
+      }
+
       for (let i = 0; i < targetClips.length; i += 1) {
         const clip = targetClips[i];
         if (controller.signal.aborted) throw new DOMException('Render cancelled.', 'AbortError');
 
         const blob = await renderClip({
           source,
-          audioSource: localFile ? undefined : streamInfo?.audioUrl,
+          audioSource: localFile ? undefined : activeStream?.audioUrl,
           start: clip.startTime,
           end: clip.endTime,
           aspectRatio,
           resolution,
           reframe: 'crop',
           fps: 30,
-          corsProxy: corsProxy.trim() || undefined,
+          corsProxy: localFile ? undefined : normalizedProxy,
           signal: controller.signal,
           onProgress: (clipProgress, stage) => {
             const overall = ((i + Math.max(0, Math.min(1, clipProgress))) / targetClips.length) * 100;
@@ -549,13 +640,15 @@ export function YouTubeTimestampStudio({
       if (isAbortError(error)) {
         setRenderStage('Browser render cancelled.');
       } else {
-        setRenderError(
+        const message =
           error instanceof Error
             ? error.message
-            : 'Failed to render clip in the browser. Try a local video file upload instead.'
-        );
+            : 'Failed to render clip in the browser. Try a local video file upload instead.';
+        setRenderError(message);
+        if (startedStreamLookup) setStreamError(message);
       }
     } finally {
+      if (startedStreamLookup) setIsLoadingStream(false);
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
       }
@@ -574,6 +667,8 @@ export function YouTubeTimestampStudio({
   };
 
   const isBusy = Boolean(processingClipId);
+  const hasRequiredProxy = Boolean(corsProxy.trim());
+  const canProcessAll = clips.length > 0 && !isBusy && !isLoadingStream && (Boolean(localFile) || hasRequiredProxy);
 
   return (
     <div className="space-y-8 animate-fadeIn">
@@ -601,7 +696,12 @@ export function YouTubeTimestampStudio({
             <button
               type="button"
               onClick={() => processClipsInBrowser(clips)}
-              disabled={isBusy || clips.length === 0}
+              disabled={!canProcessAll}
+              title={
+                localFile || hasRequiredProxy
+                  ? undefined
+                  : YOUTUBE_PROXY_REQUIRED_MESSAGE
+              }
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-lg shadow-cyan-500/20 flex items-center gap-1.5"
             >
               <Play className="h-3.5 w-3.5" />
@@ -634,9 +734,9 @@ export function YouTubeTimestampStudio({
           <p className="leading-relaxed">
             <strong>Zero-Backend Browser Mode:</strong> Timestamp markers (EDL) are stored locally in IndexedDB under{' '}
             <code className="font-mono text-[11px] text-cyan-300">pulsecut:{videoId}:edl</code> and clips are rendered
-            with FFmpeg.wasm on your device — nothing is uploaded to a server. Resolving YouTube streams is
-            best-effort: YouTube blocks cross-origin browser reads, so you may need a CORS proxy (or the local video
-            file fallback). Only process content you own or are authorized to edit.
+            with FFmpeg.wasm on your device — nothing is uploaded to a server. YouTube blocks direct browser reads, so
+            the free Cloudflare Worker CORS proxy below is required for YouTube extraction; the local video file
+            fallback always works without a proxy. Only process content you own or are authorized to edit.
           </p>
         </div>
       </div>
@@ -660,32 +760,42 @@ export function YouTubeTimestampStudio({
           <div className="lg:col-span-7 space-y-3">
             <div>
               <label htmlFor="yt-cors-proxy" className="block text-[11px] font-semibold text-slate-400 mb-1">
-                CORS Proxy URL (optional, saved locally in your browser)
+                CORS Proxy URL <span className="text-rose-300">(required for YouTube, saved locally in your browser)</span>
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   id="yt-cors-proxy"
-                  type="text"
+                  type="url"
+                  required
+                  aria-required="true"
+                  aria-describedby="yt-cors-proxy-help"
                   value={corsProxy}
                   onChange={(e) => setCorsProxy(e.target.value)}
-                  placeholder="https://your-cors-proxy.example.com/?url=  or  https://proxy.example.com/"
+                  placeholder="https://your-worker.workers.dev"
                   className="flex-1 min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleLoadStream}
-                  disabled={isLoadingStream || isBusy}
+                  disabled={isLoadingStream || isBusy || !hasRequiredProxy}
+                  title={!hasRequiredProxy ? YOUTUBE_PROXY_REQUIRED_MESSAGE : undefined}
                   className="flex items-center justify-center gap-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 px-4 py-2 text-xs font-bold text-slate-950 transition-all shrink-0"
                 >
                   {isLoadingStream ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
                   <span>{isLoadingStream ? 'Resolving...' : 'Load YouTube Stream'}</span>
                 </button>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
-                YouTube and googlevideo.com do not send CORS headers, so a browser can only read them through a proxy
-                you trust. Supports <code className="font-mono">{'{url}'}</code> templates, <code className="font-mono">?url=</code>{' '}
-                query proxies, and prefix proxies (e.g. <code className="font-mono">https://proxy.example.com/</code>).
-              </p>
+              <div id="yt-cors-proxy-help" className="text-[11px] text-slate-400 mt-1.5 leading-relaxed space-y-1">
+                <p className="text-amber-200">
+                  YouTube blocks direct browser reads. A free Cloudflare Worker proxy is required—see README for the 10-line deployment.
+                </p>
+                <p>
+                  Deploy <code className="font-mono">workers/cors-proxy</code>, paste the resulting{' '}
+                  <code className="font-mono">https://*.workers.dev</code> URL here, then load the stream or process clips
+                  directly. Downloads use yt-dlp-wasm (with ytdl-browser fallback) entirely in your browser. The local
+                  video file fallback below always works without a proxy.
+                </p>
+              </div>
             </div>
 
             {streamError && (
@@ -702,11 +812,10 @@ export function YouTubeTimestampStudio({
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-[11px] text-emerald-200 space-y-1">
                 <p className="font-bold">
                   Stream loaded{streamInfo.qualityLabel ? ` (${streamInfo.qualityLabel})` : ''}
-                  {streamInfo.durationSeconds ? ` • ${Math.round(streamInfo.durationSeconds)}s` : ''}
+                  {streamInfo.duration ? ` • ${Math.round(streamInfo.duration)}s` : ''}
                 </p>
                 <p className="text-emerald-300/80 break-all">
-                  Source: {streamInfo.source}
-                  {streamInfo.proxied ? ' via CORS proxy' : ' direct'}
+                  Source: {streamInfo.source} via CORS proxy
                   {streamInfo.audioUrl ? ' • separate audio track attached' : streamInfo.hasAudio ? ' • muxed audio' : ' • video only'}
                 </p>
               </div>
@@ -1176,11 +1285,13 @@ export function YouTubeTimestampStudio({
                           <button
                             type="button"
                             onClick={() => processClipsInBrowser([clip])}
-                            disabled={isBusy || (!streamInfo && !localFile)}
+                            disabled={isBusy || isLoadingStream || (!localFile && !hasRequiredProxy)}
                             title={
-                              !streamInfo && !localFile
-                                ? 'Load YouTube stream or choose a local file above first'
-                                : undefined
+                              !localFile && !hasRequiredProxy
+                                ? YOUTUBE_PROXY_REQUIRED_MESSAGE
+                                : !streamInfo && !localFile
+                                  ? 'Click Load YouTube Stream with your CORS proxy, or choose a local file first'
+                                  : undefined
                             }
                             className="flex-1 min-w-[160px] flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-bold px-3 py-2 transition-all"
                           >

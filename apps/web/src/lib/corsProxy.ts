@@ -7,12 +7,6 @@
  * when the user supplies a CORS proxy (or uploads the video file directly).
  */
 
-export const DEFAULT_CORS_PROXIES = [
-  'https://api.allorigins.win/raw?url=',
-  'https://corsproxy.io/?url=',
-  'https://api.codetabs.com/v1/proxy?quest=',
-];
-
 export function buildProxyUrl(proxy: string, targetUrl: string): string {
   const trimmedProxy = proxy.trim();
   if (!trimmedProxy) return targetUrl;
