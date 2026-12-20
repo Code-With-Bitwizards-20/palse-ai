@@ -10,6 +10,7 @@ export const metadata: Metadata = {
   description:
     'Customize caption position, font, color, and background opacity in phone-frame preview and burn animated subtitles into MP4 clips in your browser with FFmpeg.wasm.',
   alternates: { canonical: `${APP_CONFIG.url}/ai-captions` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'AI Captions & Draggable Subtitle Burn-In — PulseCut AI',
     description:
@@ -17,9 +18,11 @@ export const metadata: Metadata = {
     url: `${APP_CONFIG.url}/ai-captions`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'AI Captions & Draggable Subtitle Burn-In — PulseCut AI',
     description: 'Position captions in a vertical phone preview and render them into MP4 clips in your browser.',
   },

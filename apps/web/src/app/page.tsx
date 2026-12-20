@@ -20,6 +20,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: 'https://palse-ai-by-code-with-bitwizards.vercel.app',
   },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
@@ -27,9 +28,11 @@ export const metadata: Metadata = {
     url: 'https://palse-ai-by-code-with-bitwizards.vercel.app',
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
       '100% browser-based video clipping studio. Upload a local video from your PC and turn it into platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',

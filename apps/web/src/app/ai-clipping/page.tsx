@@ -9,6 +9,7 @@ export const metadata = {
   description:
     'Generate 15s, 30s, 60s, and 90s clips in batch, split full videos sequentially, or cut custom timestamp ranges in your browser with FFmpeg.wasm.',
   alternates: { canonical: `${APP_CONFIG.url}/ai-clipping` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'AI Clipping Modes — Multi-Duration & Sequential Splits | PulseCut AI',
     description:
@@ -16,9 +17,11 @@ export const metadata = {
     url: `${APP_CONFIG.url}/ai-clipping`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'AI Clipping Modes — PulseCut AI',
     description: 'Create 15s, 30s, 45s, 60s, and 90s clips with zero client CPU encoding.',
   },

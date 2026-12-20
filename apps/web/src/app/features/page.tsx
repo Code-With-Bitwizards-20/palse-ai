@@ -19,6 +19,7 @@ export const metadata = {
   description:
     'Explore PulseCut AI features: 15s–90s batch clipping, multi-aspect reframing (9:16, 1:1, 4:5, 16:9), draggable ASS subtitles, and ffprobe output validation.',
   alternates: { canonical: `${APP_CONFIG.url}/features` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'Features — PulseCut AI Browser Media Studio',
     description:
@@ -26,9 +27,11 @@ export const metadata = {
     url: `${APP_CONFIG.url}/features`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'Features — PulseCut AI',
     description: 'Multi-duration browser clipping, smart reframing, and in-browser caption burn-in.',
   },

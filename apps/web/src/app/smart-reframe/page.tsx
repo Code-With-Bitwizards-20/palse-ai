@@ -9,15 +9,18 @@ export const metadata: Metadata = {
   description:
     'Convert widescreen 16:9 videos into 9:16 vertical, 1:1 square, or 4:5 portrait clips in your browser with FFmpeg.wasm, gameplay HUD framing, and blurred backgrounds.',
   alternates: { canonical: `${APP_CONFIG.url}/smart-reframe` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'Smart Reframe — 9:16, 1:1, 4:5 & 16:9 Video Framing | PulseCut AI',
     description: 'In-browser FFmpeg.wasm aspect-ratio cropping, blurred letterbox backgrounds, and GTA/gaming HUD framing.',
     url: `${APP_CONFIG.url}/smart-reframe`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'Smart Reframe — PulseCut AI',
     description: 'Convert widescreen videos into vertical 9:16 and 4:5 clips in your browser with FFmpeg.wasm.',
   },

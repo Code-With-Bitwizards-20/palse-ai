@@ -21,10 +21,12 @@ const workerScope = self as unknown as {
 };
 
 const CORE_VERSION = '0.12.10';
-const CORE_BASES = [
-  `https://cdn.jsdelivr.net/npm/@ffmpeg/core@${CORE_VERSION}/dist/umd`,
-  `https://unpkg.com/@ffmpeg/core@${CORE_VERSION}/dist/umd`,
+const CORE_CDNS = [
+  'https://cdn.jsdelivr.net/npm/@ffmpeg',
+  'https://unpkg.com/@ffmpeg',
 ];
+let activeThreads = 1;
+let cachedFontBytes: Uint8Array | null = null;
 const CORE_CACHE_NAME = 'pulsecut-ffmpeg-core-v1';
 const FONT_URLS = [
   '/fonts/Anton-Regular.ttf',
@@ -96,7 +98,28 @@ async function ensureFfmpeg(): Promise<FFmpeg> {
   loadPromise = (async () => {
     let lastError: unknown = null;
 
-    for (const baseUrl of CORE_BASES) {
+    // The multi-thread core uses SharedArrayBuffer, which needs cross-origin isolation
+    // (COOP/COEP headers). It encodes 2-4x faster. Fall back to the single-thread core.
+    const isolated =
+      typeof SharedArrayBuffer !== 'undefined' &&
+      Boolean((self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated);
+    const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
+    const mtThreads = clamp(cores - 1, 2, 4);
+    const packages = isolated
+      ? [
+          { id: 'core-mt', mt: true, threads: mtThreads },
+          { id: 'core', mt: false, threads: 1 },
+        ]
+      : [{ id: 'core', mt: false, threads: 1 }];
+    const candidates: Array<{ baseUrl: string; mt: boolean; threads: number }> = [];
+    for (const pkg of packages) {
+      for (const cdn of CORE_CDNS) {
+        candidates.push({ baseUrl: `${cdn}/${pkg.id}@${CORE_VERSION}/dist/umd`, mt: pkg.mt, threads: pkg.threads });
+      }
+    }
+
+    for (const candidate of candidates) {
+      const { baseUrl, mt, threads } = candidate;
       let instance: FFmpeg | null = null;
       try {
         instance = new FFmpeg();
@@ -112,7 +135,13 @@ async function ensureFfmpeg(): Promise<FFmpeg> {
 
         const coreURL = await cachedBlobUrl(`${baseUrl}/ffmpeg-core.js`, 'text/javascript');
         const wasmURL = await cachedBlobUrl(`${baseUrl}/ffmpeg-core.wasm`, 'application/wasm');
-        await instance.load({ coreURL, wasmURL });
+        if (mt) {
+          const workerURL = await cachedBlobUrl(`${baseUrl}/ffmpeg-core.worker.js`, 'text/javascript');
+          await instance.load({ coreURL, wasmURL, workerURL });
+        } else {
+          await instance.load({ coreURL, wasmURL });
+        }
+        activeThreads = threads;
         ffmpegInstance = instance;
         return instance;
       } catch (error) {
@@ -137,12 +166,14 @@ async function ensureFfmpeg(): Promise<FFmpeg> {
 }
 
 async function fetchFontBytes(): Promise<Uint8Array> {
+  if (cachedFontBytes) return cachedFontBytes;
   let lastError: unknown = null;
   for (const fontUrl of FONT_URLS) {
     try {
       const response = await fetch(fontUrl, { mode: 'cors' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return new Uint8Array(await response.arrayBuffer());
+      cachedFontBytes = new Uint8Array(await response.arrayBuffer());
+      return cachedFontBytes;
     } catch (error) {
       lastError = error;
     }
@@ -163,9 +194,12 @@ function getDimensions(
           ? { width: 1080, height: 1350 }
           : { width: 1920, height: 1080 };
 
+  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+  if (resolution === '2k') {
+    return { width: even((base.width * 4) / 3), height: even((base.height * 4) / 3) };
+  }
   if (resolution === '1080p') return base;
 
-  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
   return {
     width: even(base.width * (2 / 3)),
     height: even(base.height * (2 / 3)),
@@ -451,6 +485,9 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
       args.push('-vf', simpleFilter);
     }
 
+    if (activeThreads > 1) {
+      args.push('-threads', String(activeThreads));
+    }
     args.push(
       '-c:v',
       'libx264',

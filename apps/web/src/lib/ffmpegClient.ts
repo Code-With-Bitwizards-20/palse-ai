@@ -54,11 +54,44 @@ interface PendingJob {
   resolve: (data: ArrayBuffer) => void;
   reject: (error: Error) => void;
   onProgress?: (progress: number, stage?: string) => void;
+  slot?: WorkerSlot;
+}
+
+interface WorkerSlot {
+  worker: Worker;
+  busy: boolean;
+}
+
+interface SlotWaiter {
+  resolve: (slot: WorkerSlot) => void;
+  reject: (error: Error) => void;
+  signal?: AbortSignal;
+  onAbort?: () => void;
 }
 
 const pendingJobs = new Map<string, PendingJob>();
-let worker: Worker | null = null;
-let queue: Promise<unknown> = Promise.resolve();
+let slots: WorkerSlot[] = [];
+const slotWaiters: SlotWaiter[] = [];
+
+function isCrossOriginIsolated(): boolean {
+  return (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated)
+  );
+}
+
+/**
+ * When the multi-thread core is active (cross-origin isolated), one worker already
+ * uses all CPU cores. Otherwise, run several clips in parallel across CPU cores.
+ */
+function getPoolSize(): number {
+  if (typeof navigator === 'undefined') return 1;
+  if (isCrossOriginIsolated()) return 1;
+  const cores = navigator.hardwareConcurrency || 2;
+  if (cores <= 2) return 1;
+  return Math.max(1, Math.min(4, cores - 1));
+}
 
 function createJobId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -80,9 +113,24 @@ function failAllPending(error: Error): void {
   }
 }
 
-function ensureWorker(): Worker {
-  if (worker) return worker;
+function releaseSlot(slot: WorkerSlot | undefined): void {
+  if (!slot) return;
+  slot.busy = false;
+  while (slotWaiters.length > 0) {
+    const waiter = slotWaiters.shift()!;
+    if (waiter.signal?.aborted) {
+      if (waiter.signal && waiter.onAbort) waiter.signal.removeEventListener('abort', waiter.onAbort);
+      waiter.reject(new DOMException('Browser render cancelled.', 'AbortError'));
+      continue;
+    }
+    if (waiter.signal && waiter.onAbort) waiter.signal.removeEventListener('abort', waiter.onAbort);
+    slot.busy = true;
+    waiter.resolve(slot);
+    return;
+  }
+}
 
+function createWorkerSlot(): WorkerSlot {
   if (typeof window === 'undefined' || typeof Worker === 'undefined') {
     throw new Error('Web Workers are not available in this environment.');
   }
@@ -90,6 +138,8 @@ function ensureWorker(): Worker {
   const instance = new Worker(new URL('../workers/ffmpeg.worker.ts', import.meta.url), {
     type: 'module',
   });
+
+  const slot: WorkerSlot = { worker: instance, busy: false };
 
   instance.onmessage = (event: MessageEvent<WorkerResponse>) => {
     const message = event.data;
@@ -104,18 +154,21 @@ function ensureWorker(): Worker {
 
     if (message.type === 'result') {
       pendingJobs.delete(message.jobId);
+      releaseSlot(job.slot);
       job.resolve(message.data);
       return;
     }
 
     if (message.type === 'loaded') {
       pendingJobs.delete(message.jobId);
+      releaseSlot(job.slot);
       job.resolve(new ArrayBuffer(0));
       return;
     }
 
     if (message.type === 'error') {
       pendingJobs.delete(message.jobId);
+      releaseSlot(job.slot);
       job.reject(new Error(message.message || 'FFmpeg.wasm failed to render the clip.'));
     }
   };
@@ -126,48 +179,82 @@ function ensureWorker(): Worker {
       'FFmpeg browser worker crashed while loading. Check your network connection to the CDN and try again.';
     event.preventDefault?.();
     failAllPending(new Error(message));
+    slots = slots.filter((s) => s !== slot);
     try {
       instance.terminate();
     } catch {
       // Ignore termination errors after a crash.
     }
-    if (worker === instance) worker = null;
   };
 
-  worker = instance;
-  return instance;
+  return slot;
+}
+
+function acquireSlot(signal?: AbortSignal): Promise<WorkerSlot> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Browser render cancelled.', 'AbortError'));
+  }
+  const idle = slots.find((slot) => !slot.busy);
+  if (idle) {
+    idle.busy = true;
+    return Promise.resolve(idle);
+  }
+  if (slots.length < getPoolSize()) {
+    const slot = createWorkerSlot();
+    slot.busy = true;
+    slots.push(slot);
+    return Promise.resolve(slot);
+  }
+  return new Promise<WorkerSlot>((resolve, reject) => {
+    const waiter: SlotWaiter = { resolve, reject, signal };
+    if (signal) {
+      waiter.onAbort = () => {
+        const index = slotWaiters.indexOf(waiter);
+        if (index >= 0) slotWaiters.splice(index, 1);
+        reject(new DOMException('Browser render cancelled.', 'AbortError'));
+      };
+      signal.addEventListener('abort', waiter.onAbort, { once: true });
+    }
+    slotWaiters.push(waiter);
+  });
 }
 
 /**
- * Stops the FFmpeg.wasm worker and rejects any queued jobs. The next call to
+ * Stops all FFmpeg.wasm workers and rejects any queued jobs. The next call to
  * renderClip() or preloadFfmpeg() transparently spins up a fresh worker.
  */
 export function terminateFfmpegWorker(): void {
-  if (worker) {
+  for (const slot of slots) {
     try {
-      worker.terminate();
+      slot.worker.terminate();
     } catch {
       // Ignore termination errors.
     }
-    worker = null;
+  }
+  slots = [];
+  while (slotWaiters.length > 0) {
+    const waiter = slotWaiters.shift()!;
+    if (waiter.signal && waiter.onAbort) waiter.signal.removeEventListener('abort', waiter.onAbort);
+    waiter.reject(new DOMException('Browser render cancelled.', 'AbortError'));
   }
   failAllPending(new DOMException('Browser render cancelled.', 'AbortError'));
-  queue = Promise.resolve();
 }
 
 /** Optional warm-up: downloads and caches the FFmpeg.wasm core before rendering. */
 export function preloadFfmpeg(): Promise<void> {
-  const instance = ensureWorker();
-  const jobId = createJobId();
-
-  return new Promise<void>((resolve, reject) => {
-    pendingJobs.set(jobId, {
-      resolve: () => resolve(),
-      reject,
-    });
-    const request: WorkerRequest = { type: 'preload', jobId };
-    instance.postMessage(request);
-  });
+  return acquireSlot().then(
+    (slot) =>
+      new Promise<void>((resolve, reject) => {
+        const jobId = createJobId();
+        pendingJobs.set(jobId, {
+          resolve: () => resolve(),
+          reject,
+          slot,
+        });
+        const request: WorkerRequest = { type: 'preload', jobId };
+        slot.worker.postMessage(request);
+      })
+  );
 }
 
 async function fetchWithProgress(
@@ -319,8 +406,6 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
     throw new DOMException('Browser render cancelled.', 'AbortError');
   }
 
-  const instance = ensureWorker();
-
   options.onProgress?.(0, 'Preparing source media for browser rendering...');
   const videoInput = await obtainSourceFile(options.source, {
     corsProxy: options.corsProxy,
@@ -376,6 +461,8 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
     captionStyle: options.captionStyle,
   };
 
+  const slot = await acquireSlot(options.signal);
+
   return new Promise<Blob>((resolve, reject) => {
     const cleanupAbort = () => {
       options.signal?.removeEventListener('abort', onAbort);
@@ -390,6 +477,7 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
 
     pendingJobs.set(jobId, {
       onProgress: options.onProgress,
+      slot,
       resolve: (data) => {
         cleanupAbort();
         resolve(new Blob([data], { type: 'video/mp4' }));
@@ -404,10 +492,11 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
 
     try {
       // Blob/File handles are structured-cloned by reference, so no file bytes are copied here.
-      instance.postMessage(request);
+      slot.worker.postMessage(request);
     } catch (error) {
       pendingJobs.delete(jobId);
       cleanupAbort();
+      releaseSlot(slot);
       reject(toError(error, 'Failed to send render job to the FFmpeg worker.'));
     }
   });
@@ -429,9 +518,7 @@ export function renderClip(options: RenderClipOptions): Promise<Blob> {
     return Promise.reject(new Error('renderClip requires a source file, blob, or URL.'));
   }
 
-  const run = queue.then(() => executeRender(options));
-  queue = run.catch(() => undefined);
-  return run;
+  return executeRender(options);
 }
 
 /** Triggers a local browser download for a rendered Blob. */

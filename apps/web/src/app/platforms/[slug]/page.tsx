@@ -23,12 +23,14 @@ export async function generateMetadata({
     title: `${preset.name} Video Specs & Safe Zones | PulseCut AI`,
     description: `${preset.name} aspect ratios, dimensions, UI safe margins, and rendering specs supported by PulseCut AI browser rendering.`,
     alternates: { canonical: `${APP_CONFIG.url}/platforms/${slug}` },
+    robots: { index: true, follow: true },
     openGraph: {
       title: `${preset.name} Video Specs & Safe Zones | PulseCut AI`,
       description: `Official ${preset.name} safe margins and formatting specs for PulseCut AI.`,
       url: `${APP_CONFIG.url}/platforms/${slug}`,
       siteName: 'PulseCut AI',
       type: 'website',
+      images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
     },
   };
 }

@@ -6,12 +6,14 @@ export const metadata: Metadata = {
   title: 'Terms of Service | PulseCut AI',
   description: 'Terms of service, content ownership permissions, and authorized media rules for PulseCut AI.',
   alternates: { canonical: `${APP_CONFIG.url}/terms` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'Terms of Service | PulseCut AI',
     description: 'Authorized content requirements and creator rights on PulseCut AI.',
     url: `${APP_CONFIG.url}/terms`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
 };
 

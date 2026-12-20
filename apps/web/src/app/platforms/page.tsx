@@ -10,6 +10,7 @@ export const metadata = {
   description:
     'Platform safe-zone guides and aspect-ratio specs for YouTube Shorts, TikTok, Instagram Reels, Facebook Reels, X, and Threads in PulseCut AI.',
   alternates: { canonical: `${APP_CONFIG.url}/platforms` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'Social Platform Presets & Safe Zones | PulseCut AI',
     description:
@@ -17,9 +18,11 @@ export const metadata = {
     url: `${APP_CONFIG.url}/platforms`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'Social Platform Presets & Safe Zones | PulseCut AI',
     description: 'Platform safe zone specs for Shorts, TikTok, Reels, and X.',
   },

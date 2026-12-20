@@ -10,15 +10,18 @@ export const metadata = {
   description:
     'Explore 10+ short-form subtitle themes with karaoke word highlighting, customizable backgrounds, draggable positioning, and ASS burn-in via PulseCut AI.',
   alternates: { canonical: `${APP_CONFIG.url}/captions` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'Subtitle Typography & Themes Gallery — PulseCut AI',
     description: '10+ customizable creator subtitle themes with platform safe-zone alignment.',
     url: `${APP_CONFIG.url}/captions`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'Subtitle Typography & Themes Gallery — PulseCut AI',
     description: 'Explore short-form subtitle themes rendered remotely by FFmpeg libass.',
   },

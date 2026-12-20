@@ -45,9 +45,11 @@ export const metadata: Metadata = {
     locale: 'en_US',
     siteName: 'PulseCut AI',
     url: APP_CONFIG.url,
+    images: [{ url: `${APP_CONFIG.url}/brand/og-image.png`, width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: [`${APP_CONFIG.url}/brand/og-image.png`],
     title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
       '100% browser-based video clipping studio. Upload a local video from your PC and turn it into platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',

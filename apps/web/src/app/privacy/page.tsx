@@ -8,15 +8,18 @@ export const metadata: Metadata = {
   description:
     'How PulseCut AI handles your videos: everything runs in your browser with FFmpeg.wasm, timestamps stay in IndexedDB, no app backend or database, and full creator ownership.',
   alternates: { canonical: `${APP_CONFIG.url}/privacy` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'Privacy Policy & Data Handling — PulseCut AI Browser Processing',
     description: 'Browser-only processing, local IndexedDB timestamps, and no app backend or video storage.',
     url: `${APP_CONFIG.url}/privacy`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'Privacy Policy — PulseCut AI',
     description: 'How PulseCut AI handles temporary video processing files and user ownership.',
   },

@@ -57,6 +57,7 @@ import type { CandidateClip } from '@/lib/highlightDetector';
 import { PhoneFramePreview } from '@/components/PhoneFramePreview';
 import { clientProjectStore } from '@/lib/indexedDBStore';
 import {
+  preloadFfmpeg,
   renderClip,
   triggerBlobDownload,
   terminateFfmpegWorker,
@@ -159,7 +160,7 @@ export default function StudioPage() {
   const [reframeStrategy, setReframeStrategy] = useState<ReframeStrategy>('AI Smart');
   const [cropCenterX, setCropCenterX] = useState<number>(50);
   const [resolutionTier, setResolutionTier] = useState<BrowserResolution>('720p');
-  const [enable60Fps, setEnable60Fps] = useState<boolean>(true);
+  const [enable60Fps, setEnable60Fps] = useState<boolean>(false);
   const [subtitleThemeId, setSubtitleThemeId] = useState<SubtitleThemeId>('bold-creator');
   const [enableCaptions, setEnableCaptions] = useState<boolean>(true);
   const [safeZonePreview, setSafeZonePreview] = useState<PlatformId | 'none'>('none');
@@ -246,6 +247,11 @@ export default function StudioPage() {
       renderAbortRef.current?.abort();
       renderedBlobsRef.current.clear();
     };
+  }, []);
+
+  // Warm up the FFmpeg core in the background so the first render starts faster.
+  useEffect(() => {
+    preloadFfmpeg().catch(() => undefined);
   }, []);
 
   // Apply Template Presets cleanly
@@ -696,84 +702,91 @@ export default function StudioPage() {
     const controller = new AbortController();
     renderAbortRef.current = controller;
     const projectId = `browser_${Date.now()}`;
-    const results: GeneratedClip[] = [];
+    const results: Array<GeneratedClip | undefined> = new Array(shorts.length).fill(undefined);
+    const progressByClip: number[] = new Array(shorts.length).fill(0);
 
     try {
-      for (let i = 0; i < shorts.length; i += 1) {
-        if (controller.signal.aborted) {
-          throw new DOMException('Render cancelled.', 'AbortError');
-        }
-        const short = shorts[i];
-        setJobStage(`Rendering clip ${i + 1} of ${shorts.length}: ${short.topic}`);
+      // Clips render in parallel on separate workers when possible; the worker
+      // pool keeps the CPU full without blocking the browser tab.
+      setJobStage(`Rendering ${shorts.length} clip${shorts.length === 1 ? '' : 's'} in your browser...`);
+      await Promise.all(
+        shorts.map(async (short, i) => {
+          if (controller.signal.aborted) {
+            throw new DOMException('Render cancelled.', 'AbortError');
+          }
+          const clipCues = enableCaptions
+            ? parsedCustomCues.filter((cue) => cue.end > short.startTime && cue.start < short.endTime)
+            : [];
+          const relativeCues: CustomSubtitleCueInput[] = clipCues.map((cue) => ({
+            start: Math.max(0, cue.start - short.startTime),
+            end: Math.min(short.duration, cue.end - short.startTime),
+            text: cue.text,
+          }));
+          const reframeMode: BrowserReframeMode = toBrowserReframe(reframeStrategy);
 
-        const clipCues = enableCaptions
-          ? parsedCustomCues.filter((cue) => cue.end > short.startTime && cue.start < short.endTime)
-          : [];
-        const relativeCues: CustomSubtitleCueInput[] = clipCues.map((cue) => ({
-          start: Math.max(0, cue.start - short.startTime),
-          end: Math.min(short.duration, cue.end - short.startTime),
-          text: cue.text,
-        }));
-        const reframeMode: BrowserReframeMode = toBrowserReframe(reframeStrategy);
+          const blob = await renderClip({
+            source,
+            start: short.startTime,
+            end: short.endTime,
+            aspectRatio: targetAspectRatio,
+            resolution: resolutionTier,
+            reframe: reframeMode,
+            backgroundImage: reframeMode === 'fit-image' ? backgroundImageFile || undefined : undefined,
+            backgroundLayout,
+            sourceWidth: videoWidth,
+            sourceHeight: videoHeight,
+            cropCenterX,
+            fps: enable60Fps ? 60 : 30,
+            captions: clipCues.map((cue) => ({ start: cue.start, end: cue.end, text: cue.text })),
+            captionStyle: enableCaptions ? captionStyle : undefined,
+            signal: controller.signal,
+            onProgress: (clipProgress) => {
+              const clamped = Math.max(0, Math.min(1, clipProgress));
+              progressByClip[i] = clamped;
+              const average = progressByClip.reduce((a, b) => a + b, 0) / shorts.length;
+              setClipPercent(Math.round(clamped * 100));
+              setJobPercent(Math.round(average * 100));
+            },
+          });
 
-        const blob = await renderClip({
-          source,
-          start: short.startTime,
-          end: short.endTime,
-          aspectRatio: targetAspectRatio,
-          resolution: resolutionTier,
-          reframe: reframeMode,
-          backgroundImage: reframeMode === 'fit-image' ? backgroundImageFile || undefined : undefined,
-          backgroundLayout,
-          sourceWidth: videoWidth,
-          sourceHeight: videoHeight,
-          cropCenterX,
-          fps: enable60Fps ? 60 : 30,
-          captions: clipCues.map((cue) => ({ start: cue.start, end: cue.end, text: cue.text })),
-          captionStyle: enableCaptions ? captionStyle : undefined,
-          signal: controller.signal,
-          onProgress: (clipProgress, stage) => {
-            const clamped = Math.max(0, Math.min(1, clipProgress));
-            setClipPercent(Math.round(clamped * 100));
-            setJobPercent(Math.round(((i + clamped) / shorts.length) * 100));
-            if (stage) setJobStage(stage);
-          },
-        });
+          const mp4Url = URL.createObjectURL(blob);
+          const subtitleCues: SubtitleCue[] = relativeCues.map((cue, idx) => ({
+            id: `cue-${idx}`,
+            startTime: cue.start,
+            endTime: cue.end,
+            text: cue.text,
+          }));
+          const srtUrl =
+            subtitleCues.length > 0
+              ? URL.createObjectURL(new Blob([exportToSrt(subtitleCues)], { type: 'text/plain' }))
+              : undefined;
+          const vttUrl =
+            subtitleCues.length > 0
+              ? URL.createObjectURL(new Blob([exportToVtt(subtitleCues)], { type: 'text/plain' }))
+              : undefined;
 
-        const mp4Url = URL.createObjectURL(blob);
-        const subtitleCues: SubtitleCue[] = relativeCues.map((cue, idx) => ({
-          id: `cue-${idx}`,
-          startTime: cue.start,
-          endTime: cue.end,
-          text: cue.text,
-        }));
-        const srtUrl =
-          subtitleCues.length > 0
-            ? URL.createObjectURL(new Blob([exportToSrt(subtitleCues)], { type: 'text/plain' }))
-            : undefined;
-        const vttUrl =
-          subtitleCues.length > 0
-            ? URL.createObjectURL(new Blob([exportToVtt(subtitleCues)], { type: 'text/plain' }))
-            : undefined;
-
-        const clip = buildGeneratedClip({
-          short,
-          projectId,
-          mp4Url,
-          srtUrl,
-          vttUrl,
-          cues: clipCues,
-          aspectRatio: targetAspectRatio,
-          reframeStrategy,
-          cropCenterX,
-          subtitleThemeId,
-          captionStyle: enableCaptions ? captionStyle : undefined,
-        });
-        renderedBlobsRef.current.set(clip.id, blob);
-        results.push(clip);
-        setCompletedClips([...results]);
-        setJobPercent(Math.round(((i + 1) / shorts.length) * 100));
-      }
+          const clip = buildGeneratedClip({
+            short,
+            projectId,
+            mp4Url,
+            srtUrl,
+            vttUrl,
+            cues: clipCues,
+            aspectRatio: targetAspectRatio,
+            reframeStrategy,
+            cropCenterX,
+            subtitleThemeId,
+            captionStyle: enableCaptions ? captionStyle : undefined,
+          });
+          renderedBlobsRef.current.set(clip.id, blob);
+          results[i] = clip;
+          progressByClip[i] = 1;
+          const done = results.filter(Boolean) as GeneratedClip[];
+          setCompletedClips(done);
+          setJobPercent(Math.round((progressByClip.reduce((a, b) => a + b, 0) / shorts.length) * 100));
+          setJobStage(`Rendered ${done.length} of ${shorts.length} clips in your browser...`);
+        })
+      );
       setJobStatus('COMPLETED');
       setJobStage('All clips rendered locally in your browser.');
       setPhase('results');
@@ -791,7 +804,7 @@ export default function StudioPage() {
             : 'FFmpeg.wasm failed to render the clip in your browser.'
         );
       }
-      setPhase(results.length > 0 ? 'results' : 'options');
+      setPhase(results.some(Boolean) ? 'results' : 'options');
     } finally {
       if (renderAbortRef.current === controller) renderAbortRef.current = null;
       setIsCancelling(false);
@@ -1682,7 +1695,7 @@ export default function StudioPage() {
               {/* Resolution & 60 FPS */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1.5">
-                  {(['720p', '1080p'] as const).map((tier) => (
+                  {(['720p', '1080p', '2k'] as const).map((tier) => (
                     <button
                       key={tier}
                       type="button"
@@ -1696,7 +1709,7 @@ export default function StudioPage() {
                       {tier.toUpperCase()}
                     </button>
                   ))}
-                  <span className="text-[10px] text-slate-500">720p is faster in-browser</span>
+                  <span className="text-[10px] text-slate-500">720p is fastest • 2K is 2560px tall (slowest)</span>
                 </div>
                 <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
                   <input
@@ -1705,7 +1718,7 @@ export default function StudioPage() {
                     onChange={(e) => setEnable60Fps(e.target.checked)}
                     className="accent-cyan-400"
                   />
-                  <span>60 FPS CFR</span>
+                  <span>60 FPS CFR (slower)</span>
                 </label>
               </div>
             </div>

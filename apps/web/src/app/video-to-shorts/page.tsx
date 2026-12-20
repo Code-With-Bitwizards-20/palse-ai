@@ -9,6 +9,7 @@ export const metadata: Metadata = {
   description:
     'Convert long videos into 15s, 30s, 60s, and 90s vertical Shorts, TikToks, and Reels in your browser with FFmpeg.wasm, draggable captions, and phone-frame previews.',
   alternates: { canonical: `${APP_CONFIG.url}/video-to-shorts` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'Video to Shorts Converter — PulseCut AI',
     description:
@@ -16,9 +17,11 @@ export const metadata: Metadata = {
     url: `${APP_CONFIG.url}/video-to-shorts`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'Video to Shorts Converter — PulseCut AI',
     description: 'Browser-based video-to-shorts clipping in 9:16, 1:1, 4:5, and 16:9.',
   },

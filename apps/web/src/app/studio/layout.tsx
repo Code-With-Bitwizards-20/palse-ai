@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   alternates: {
     canonical: `${APP_CONFIG.url}/studio`,
   },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'PulseCut AI Studio — Multi-Duration Video Clipper & Caption Editor',
     description:
@@ -15,9 +16,11 @@ export const metadata: Metadata = {
     url: `${APP_CONFIG.url}/studio`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'PulseCut AI Studio — Multi-Duration Video Clipper & Caption Editor',
     description:
       'Generate 15s–90s vertical and widescreen clips with in-browser FFmpeg rendering and custom draggable captions.',

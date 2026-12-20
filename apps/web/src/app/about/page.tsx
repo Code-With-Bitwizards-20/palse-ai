@@ -9,6 +9,7 @@ export const metadata: Metadata = {
   description:
     'Learn how PulseCut AI splits 15s–90s videos and renders MP4 clips with FFmpeg.wasm in your browser. Zero backend, zero database, zero API keys.',
   alternates: { canonical: `${APP_CONFIG.url}/about` },
+  robots: { index: true, follow: true },
   openGraph: {
     title: 'About PulseCut AI — Browser-Based Video to Shorts Architecture',
     description:
@@ -16,9 +17,11 @@ export const metadata: Metadata = {
     url: `${APP_CONFIG.url}/about`,
     siteName: 'PulseCut AI',
     type: 'website',
+    images: [{ url: 'https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png', width: 1200, height: 630, alt: 'PulseCut AI browser video clipping studio' }],
   },
   twitter: {
     card: 'summary_large_image',
+    images: ['https://palse-ai-by-code-with-bitwizards.vercel.app/brand/og-image.png'],
     title: 'About PulseCut AI — Browser-Based Video to Shorts Architecture',
     description: 'FFmpeg.wasm browser rendering, local video upload, and in-browser clip rendering.',
   },
