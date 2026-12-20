@@ -16,6 +16,8 @@ export interface PreviewCaptionCue {
 interface PhoneFramePreviewProps {
   videoSrc?: string;
   backgroundImageSrc?: string;
+  /** 'cover' fills the whole frame; 'bars' puts the full logo in the top and bottom bars. */
+  backgroundLayout?: 'cover' | 'bars';
   aspectRatio?: AspectRatioOption;
   reframeStrategy?: string;
   cropCenterX?: number;
@@ -34,6 +36,7 @@ const DEFAULT_SAMPLE_CAPTION = 'Drag or use arrow keys to position captions';
 export function PhoneFramePreview({
   videoSrc,
   backgroundImageSrc,
+  backgroundLayout = 'cover',
   aspectRatio = '9:16',
   reframeStrategy = 'AI Smart',
   cropCenterX = 50,
@@ -48,6 +51,7 @@ export function PhoneFramePreview({
   const frameRef = useRef<HTMLDivElement>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [isDraggingCaption, setIsDraggingCaption] = useState(false);
+  const [videoAspect, setVideoAspect] = useState(16 / 9);
 
   const xPercent = captionStyle.xPercent ?? 50;
   const yPercent = captionStyle.yPercent ?? 78;
@@ -128,9 +132,36 @@ export function PhoneFramePreview({
           ? 'aspect-video max-w-full'
           : 'aspect-[9/16] max-w-[260px] xs:max-w-[280px]';
 
-  const isImageMode = Boolean(backgroundImageSrc) && reframeStrategy === 'Fit + Image';
+  const isImageMode = reframeStrategy === 'Fit + Image';
   const isBlurMode =
     isImageMode || reframeStrategy === 'Fit + Blur' || reframeStrategy === 'blurred-background';
+  const isBarsMode = isImageMode && Boolean(backgroundImageSrc) && backgroundLayout === 'bars';
+
+  const videoNode = videoSrc ? (
+    <video
+      src={videoSrc}
+      controls
+      playsInline
+      preload="metadata"
+      onLoadedMetadata={(e) => {
+        const v = e.currentTarget;
+        if (v.videoWidth > 0 && v.videoHeight > 0) setVideoAspect(v.videoWidth / v.videoHeight);
+      }}
+      onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+      style={
+        !isRenderedVideo && !isBlurMode ? { objectPosition: `${cropCenterX}% 50%` } : undefined
+      }
+      className={`h-full w-full max-w-full ${
+        isRenderedVideo
+          ? 'object-contain'
+          : isImageMode
+            ? 'relative object-contain'
+            : isBlurMode
+              ? 'object-contain bg-slate-900'
+              : 'object-cover'
+      }`}
+    />
+  ) : null;
 
   const bgOpacity = captionStyle.backgroundOpacity ?? 0.7;
   const bgHex = captionStyle.backgroundColor || '#000000';
@@ -158,46 +189,53 @@ export function PhoneFramePreview({
 
         {/* Inner Interactive Canvas / Video Container */}
         <div ref={frameRef} className="relative h-full w-full bg-slate-950 overflow-hidden select-none">
-          {isImageMode && backgroundImageSrc && (
-            <img
-              src={backgroundImageSrc}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-            />
-          )}
-          {videoSrc ? (
-            <video
-              src={videoSrc}
-              controls
-              playsInline
-              preload="metadata"
-              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-              style={
-                !isRenderedVideo && !isBlurMode
-                  ? { objectPosition: `${cropCenterX}% 50%` }
-                  : undefined
-              }
-              className={`h-full w-full max-w-full ${
-                isRenderedVideo
-                  ? 'object-contain'
-                  : isImageMode
-                    ? 'relative object-contain'
-                    : isBlurMode
-                      ? 'object-contain bg-slate-900'
-                      : 'object-cover'
-              }`}
-            />
-          ) : (
-            <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center text-slate-500 bg-gradient-to-b from-slate-900 to-black">
-              <Smartphone className="h-8 w-8 mb-2 opacity-40" />
-              <p className="text-xs font-medium text-slate-400">
-                {aspectRatio} Phone Frame Preview
-              </p>
-              <p className="text-[10px] text-slate-500 mt-1">
-                Upload a video file to preview framing &amp; captions
-              </p>
+          {isBarsMode ? (
+            <div className="absolute inset-0 flex flex-col bg-black">
+              <div className="relative min-h-0 flex-1 overflow-hidden">
+                <img
+                  src={backgroundImageSrc}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                />
+              </div>
+              <div
+                className="relative w-full shrink-0 bg-slate-950"
+                style={{ aspectRatio: `${videoAspect}` }}
+              >
+                {videoNode}
+              </div>
+              <div className="relative min-h-0 flex-1 overflow-hidden">
+                <img
+                  src={backgroundImageSrc}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                />
+              </div>
             </div>
+          ) : (
+            <>
+              {isImageMode && backgroundImageSrc && (
+                <img
+                  src={backgroundImageSrc}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                />
+              )}
+              {videoNode || (
+                <div className="h-full w-full flex flex-col items-center justify-center p-4 text-center text-slate-500 bg-gradient-to-b from-slate-900 to-black">
+                  <Smartphone className="h-8 w-8 mb-2 opacity-40" />
+                  <p className="text-xs font-medium text-slate-400">
+                    {aspectRatio} Phone Frame Preview
+                  </p>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Upload a video file to preview framing &amp; captions
+                  </p>
+                </div>
+              )}
+            </>
           )}
 
           {/* Optional Platform UI Safe Zones */}

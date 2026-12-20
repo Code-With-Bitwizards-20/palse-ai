@@ -4,6 +4,9 @@ export type BrowserResolution = '720p' | '1080p';
 
 export type BrowserReframeMode = 'crop' | 'fit-blur' | 'fit-image';
 
+/** How the custom background image is placed in 'fit-image' mode. */
+export type BrowserBackgroundLayout = 'cover' | 'bars';
+
 export interface CaptionCue {
   /** Absolute start time in the source video, in seconds. */
   start: number;
@@ -42,6 +45,10 @@ export interface WorkerRenderRequest {
   aspectRatio: AspectRatio;
   resolution?: BrowserResolution;
   reframe?: BrowserReframeMode;
+  backgroundLayout?: BrowserBackgroundLayout;
+  /** Source video size, used to place the logo inside the top and bottom bars. */
+  sourceWidth?: number;
+  sourceHeight?: number;
   cropCenterX?: number;
   fps?: number;
   captions?: CaptionCue[];

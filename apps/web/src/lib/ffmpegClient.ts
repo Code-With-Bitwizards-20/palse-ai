@@ -2,6 +2,7 @@
 
 import type {
   AspectRatio,
+  BrowserBackgroundLayout,
   BrowserReframeMode,
   BrowserResolution,
   CaptionCue,
@@ -14,6 +15,7 @@ import { buildProxyUrl, isAbortError } from './corsProxy';
 
 export type {
   AspectRatio,
+  BrowserBackgroundLayout,
   BrowserReframeMode,
   BrowserResolution,
   CaptionCue,
@@ -27,6 +29,11 @@ export interface RenderClipOptions {
   audioSource?: Blob | File | string;
   /** Optional image used as the background when reframe is 'fit-image'. */
   backgroundImage?: Blob | File;
+  /** 'cover' fills the whole frame; 'bars' puts the full logo in the top and bottom bars. */
+  backgroundLayout?: BrowserBackgroundLayout;
+  /** Source video size, used to place the logo inside the top and bottom bars. */
+  sourceWidth?: number;
+  sourceHeight?: number;
   start: number;
   end: number;
   aspectRatio: AspectRatio;
@@ -360,6 +367,9 @@ async function executeRender(options: RenderClipOptions): Promise<Blob> {
     aspectRatio: options.aspectRatio,
     resolution: options.resolution || '720p',
     reframe: options.reframe || 'crop',
+    backgroundLayout: options.backgroundLayout,
+    sourceWidth: options.sourceWidth,
+    sourceHeight: options.sourceHeight,
     cropCenterX: options.cropCenterX,
     fps: options.fps,
     captions: options.captions,

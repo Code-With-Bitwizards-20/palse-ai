@@ -60,6 +60,7 @@ import {
   renderClip,
   triggerBlobDownload,
   terminateFfmpegWorker,
+  type BrowserBackgroundLayout,
   type BrowserReframeMode,
   type BrowserResolution,
 } from '@/lib/ffmpegClient';
@@ -164,6 +165,7 @@ export default function StudioPage() {
   const [safeZonePreview, setSafeZonePreview] = useState<PlatformId | 'none'>('none');
   const [backgroundImageFile, setBackgroundImageFile] = useState<File | null>(null);
   const [backgroundImageUrl, setBackgroundImageUrl] = useState<string | null>(null);
+  const [backgroundLayout, setBackgroundLayout] = useState<BrowserBackgroundLayout>('bars');
 
   // ── Interactive Draggable Caption Style & Custom Transcript ──
   const [captionStyle, setCaptionStyle] = useState<CaptionStyleConfig>({
@@ -296,7 +298,6 @@ export default function StudioPage() {
         break;
       case 'bold-viral':
         setTargetAspectRatio('9:16');
-        setReframeStrategy('AI Smart');
         setSubtitleThemeId('bold-creator');
         setCaptionStyle((p) => ({
           ...p,
@@ -310,7 +311,6 @@ export default function StudioPage() {
         break;
       default:
         setTargetAspectRatio('9:16');
-        setReframeStrategy('AI Smart');
         setSubtitleThemeId('bold-creator');
         break;
     }
@@ -520,10 +520,18 @@ export default function StudioPage() {
       if (meta.width) setVideoWidth(meta.width);
       if (meta.height) setVideoHeight(meta.height);
 
+      // Landscape source into a vertical Short: keep the whole frame by default,
+      // with the user's image/logo in the top and bottom bars (no crop).
+      const srcW = meta.width || videoWidth;
+      const srcH = meta.height || videoHeight;
+      if (srcW > srcH && (targetAspectRatio === '9:16' || targetAspectRatio === '4:5')) {
+        setReframeStrategy('Fit + Image');
+      }
+
       setUploadResult({ originalName: file.name, sizeBytes: file.size });
       setPhase('options');
     },
-    [completedClips, probeVideoMetadata, revokeClipBlobUrls, videoDuration]
+    [completedClips, probeVideoMetadata, revokeClipBlobUrls, videoDuration, videoWidth, videoHeight, targetAspectRatio]
   );
 
   // ─── GeneratedClip metadata builder (100% local) ──
@@ -716,6 +724,9 @@ export default function StudioPage() {
           resolution: resolutionTier,
           reframe: reframeMode,
           backgroundImage: reframeMode === 'fit-image' ? backgroundImageFile || undefined : undefined,
+          backgroundLayout,
+          sourceWidth: videoWidth,
+          sourceHeight: videoHeight,
           cropCenterX,
           fps: enable60Fps ? 60 : 30,
           captions: clipCues.map((cue) => ({ start: cue.start, end: cue.end, text: cue.text })),
@@ -796,6 +807,9 @@ export default function StudioPage() {
     parsedCustomCues,
     reframeStrategy,
     backgroundImageFile,
+    backgroundLayout,
+    videoWidth,
+    videoHeight,
     targetAspectRatio,
     resolutionTier,
     cropCenterX,
@@ -833,6 +847,9 @@ export default function StudioPage() {
           toBrowserReframe(updatedClip.reframeStrategy || reframeStrategy) === 'fit-image'
             ? backgroundImageFile || undefined
             : undefined,
+        backgroundLayout,
+        sourceWidth: videoWidth,
+        sourceHeight: videoHeight,
         cropCenterX: updatedClip.cropTimeline?.[0]?.centerXPercent ?? cropCenterX,
         fps: enable60Fps ? 60 : 30,
         captions: cues.map((cue) => ({
@@ -884,6 +901,9 @@ export default function StudioPage() {
       resolutionTier,
       reframeStrategy,
       backgroundImageFile,
+      backgroundLayout,
+      videoWidth,
+      videoHeight,
       cropCenterX,
       enable60Fps,
       revokeClipBlobUrls,
@@ -1407,12 +1427,12 @@ export default function StudioPage() {
                     onChange={(e) => setReframeStrategy(e.target.value as ReframeStrategy)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-slate-200"
                   >
-                    <option value="AI Smart">AI Smart Pan</option>
-                    <option value="Gameplay">Gameplay (HUD Safe)</option>
-                    <option value="Face Focus">Face Focus</option>
-                    <option value="Center">Center Crop</option>
-                    <option value="Fit + Blur">Fit + Blur BG</option>
-                    <option value="Fit + Image">Fit + Image BG</option>
+                    <option value="AI Smart">Crop (AI Smart Pan)</option>
+                    <option value="Gameplay">Crop (Gameplay HUD Safe)</option>
+                    <option value="Face Focus">Crop (Face Focus)</option>
+                    <option value="Center">Crop (Center)</option>
+                    <option value="Fit + Blur">Full Video + Blur BG</option>
+                    <option value="Fit + Image">Full Video + Logo/Image BG</option>
                   </select>
                 </div>
               </div>
@@ -1424,7 +1444,31 @@ export default function StudioPage() {
                     Background Image
                   </label>
                   <p className="text-[11px] text-slate-400">
-                    The video is centered on top of this image. Good for landscape 1920×1080 videos in vertical 9:16 clips.
+                    Your 1920×1080 video stays full and uncropped in the middle. Choose where your image shows.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {([
+                      { id: 'bars' as const, label: 'Logo in top & bottom bars' },
+                      { id: 'cover' as const, label: 'Fill whole screen (9:16 image)' },
+                    ]).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setBackgroundLayout(opt.id)}
+                        className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border transition-all ${
+                          backgroundLayout === opt.id
+                            ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    <strong className="text-slate-300">Logo in bars:</strong> the full image appears in the top bar and the bottom bar (not cut).
+                    <br />
+                    <strong className="text-slate-300">Fill whole screen:</strong> the image covers the full vertical frame behind the video (use a 1080×1920 image).
                   </p>
                   {backgroundImageUrl && (
                     <img
@@ -1695,6 +1739,7 @@ export default function StudioPage() {
                 <PhoneFramePreview
                   videoSrc={activePreviewVideo}
                   backgroundImageSrc={reframeStrategy === 'Fit + Image' ? backgroundImageUrl || undefined : undefined}
+                  backgroundLayout={backgroundLayout}
                   aspectRatio={targetAspectRatio}
                   reframeStrategy={reframeStrategy}
                   cropCenterX={cropCenterX}
@@ -2063,6 +2108,8 @@ export default function StudioPage() {
         <ClipEditorModal
           clip={completedClips[editingResultIdx]}
           sourceVideoSrc={activePreviewVideo}
+          backgroundImageSrc={backgroundImageUrl || undefined}
+          backgroundLayout={backgroundLayout}
           maxSourceDuration={videoDuration}
           onClose={() => setEditingResultIdx(null)}
           onBrowserRerender={handleBrowserRerender}

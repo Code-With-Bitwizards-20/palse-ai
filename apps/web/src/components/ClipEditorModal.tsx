@@ -29,6 +29,8 @@ import {
 interface ClipEditorModalProps {
   clip: GeneratedClip | null;
   sourceVideoSrc?: string;
+  backgroundImageSrc?: string;
+  backgroundLayout?: 'cover' | 'bars';
   maxSourceDuration?: number;
   onClose: () => void;
   onSave: (updatedClip: GeneratedClip, updatedSubtitles?: CustomSubtitleCueInput[]) => void;
@@ -43,6 +45,8 @@ const FONT_OPTIONS = ['Inter', 'Impact', 'Montserrat', 'Arial Black', 'Georgia',
 export function ClipEditorModal({
   clip,
   sourceVideoSrc,
+  backgroundImageSrc,
+  backgroundLayout = 'cover',
   maxSourceDuration = 3600,
   onClose,
   onSave,
@@ -183,6 +187,10 @@ export function ClipEditorModal({
           <div className="lg:col-span-5 flex flex-col items-center bg-slate-950/60 border border-slate-800 rounded-2xl p-4">
             <PhoneFramePreview
               videoSrc={clip.previewVideoUrl || sourceVideoSrc}
+              backgroundImageSrc={
+                reframeStrategy === 'Fit + Image' ? backgroundImageSrc : undefined
+              }
+              backgroundLayout={backgroundLayout}
               aspectRatio={aspectRatio}
               reframeStrategy={reframeStrategy}
               cropCenterX={cropCenterX}

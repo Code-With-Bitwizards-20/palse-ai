@@ -1,4 +1,8 @@
-import { FFmpeg, FFFSType } from '@ffmpeg/ffmpeg';
+import { FFmpeg } from '@ffmpeg/ffmpeg';
+import type { FFFSType } from '@ffmpeg/ffmpeg';
+
+// String value of FFFSType.WORKERFS. Avoids a runtime enum import that the bundler cannot resolve.
+const WORKERFS = 'WORKERFS' as FFFSType;
 import { toBlobURL } from '@ffmpeg/util';
 import type {
   AspectRatio,
@@ -332,7 +336,7 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
     const mountInput = async (input: WorkerFileInput, fileName: string): Promise<string> => {
       const dir = `/mount_${mountedDirs.length}`;
       await ffmpeg!.createDir(dir).catch(() => undefined);
-      await ffmpeg!.mount(FFFSType.WORKERFS, { blobs: [{ name: fileName, data: input.blob }] }, dir);
+      await ffmpeg!.mount(WORKERFS, { blobs: [{ name: fileName, data: input.blob }] }, dir);
       mountedDirs.push(dir);
       return `${dir}/${fileName}`;
     };
@@ -379,6 +383,12 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
     const cropCenterX = clamp(request.cropCenterX ?? 50, 0, 100) / 100;
     const fpsSuffix = request.fps && request.fps > 0 ? `,fps=${Math.round(request.fps)}` : '';
     const scaleCrop = `scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight}:(iw-ow)*${cropCenterX.toFixed(3)}:(ih-oh)*0.5`;
+    const roundEven = (value: number) => Math.max(2, Math.floor(value / 2) * 2);
+    // Keep the whole source frame (no crop) and force even sizes for yuv420p.
+    const scaleFit =
+      `scale=${outWidth}:${outHeight}:force_original_aspect_ratio=decrease,setsar=1,` +
+      `pad=ceil(iw/2)*2:ceil(ih/2)*2:(ow-iw)/2:(oh-ih)/2:color=black`;
+    const drawtextSuffix = (extraFps: string) => `${extraFps}${drawtextChain ? `,${drawtextChain}` : ''}`;
 
     let simpleFilter = `${scaleCrop}${fpsSuffix}`;
     let complexFilter: string | null = null;
@@ -386,16 +396,38 @@ async function handleRender(request: WorkerRenderRequest): Promise<void> {
     if (request.reframe === 'fit-image' && backgroundFileName) {
       const bgInputIndex = audioFileName ? 2 : 1;
       const bgFps = request.fps && request.fps > 0 ? `,fps=${Math.round(request.fps)}` : '';
-      complexFilter =
-        `[0:v]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=decrease[fgs];` +
-        `[${bgInputIndex}:v]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight}[bgs];` +
-        `[bgs][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1${bgFps}${drawtextChain ? `,${drawtextChain}` : ''}[vout]`;
+      const srcW = Number(request.sourceWidth) || 0;
+      const srcH = Number(request.sourceHeight) || 0;
+      let barHeight = 0;
+      if (request.backgroundLayout === 'bars' && srcW > 0 && srcH > 0) {
+        const fit = Math.min(outWidth / srcW, outHeight / srcH);
+        const fgHeight = Math.min(outHeight, roundEven(srcH * fit));
+        barHeight = roundEven((outHeight - fgHeight) / 2);
+      }
+      if (barHeight >= 4) {
+        // Full landscape video stays in the middle. The whole logo image is fitted
+        // (never cropped) into the top bar and the bottom bar on a black frame.
+        complexFilter =
+          `[0:v]${scaleFit}[fgs];` +
+          `[${bgInputIndex}:v]format=rgba,split=2[logoA][logoB];` +
+          `color=c=black:s=${outWidth}x${outHeight}:r=30[bgb];` +
+          `[logoA]scale=${outWidth}:${barHeight}:force_original_aspect_ratio=decrease,setsar=1[lt];` +
+          `[bgb][lt]overlay=(W-w)/2:(${barHeight}-h)/2[bg1];` +
+          `[logoB]scale=${outWidth}:${barHeight}:force_original_aspect_ratio=decrease,setsar=1[lb];` +
+          `[bg1][lb]overlay=(W-w)/2:H-${barHeight}+(${barHeight}-h)/2[bg2];` +
+          `[bg2][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1${drawtextSuffix(bgFps)}[vout]`;
+      } else {
+        complexFilter =
+          `[0:v]${scaleFit}[fgs];` +
+          `[${bgInputIndex}:v]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight},setsar=1[bgs];` +
+          `[bgs][fgs]overlay=(W-w)/2:(H-h)/2:shortest=1${drawtextSuffix(bgFps)}[vout]`;
+      }
     } else if (request.reframe === 'fit-blur') {
       complexFilter =
         `[0:v]split=2[bg][fg];` +
         `[bg]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight},boxblur=20:2[bgb];` +
-        `[fg]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=decrease[fgs];` +
-        `[bgb][fgs]overlay=(W-w)/2:(H-h)/2${fpsSuffix}${drawtextChain ? `,${drawtextChain}` : ''}[vout]`;
+        `[fg]${scaleFit}[fgs];` +
+        `[bgb][fgs]overlay=(W-w)/2:(H-h)/2${drawtextSuffix(fpsSuffix)}[vout]`;
     } else if (drawtextChain) {
       simpleFilter = `${simpleFilter},${drawtextChain}`;
     }
