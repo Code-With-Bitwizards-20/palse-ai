@@ -31,7 +31,8 @@ export function buildProxyUrl(proxy: string, targetUrl: string): string {
   if (trimmedProxy.includes('?')) {
     return `${trimmedProxy}&url=${encoded}`;
   }
-  return `${trimmedProxy.replace(/\/?$/, '/')}${targetUrl}`;
+  // Bare proxy base (for example a Cloudflare Worker URL) expects ?url=<target>.
+  return `${trimmedProxy.replace(/\/+$/, '')}/?url=${encoded}`;
 }
 
 export function isAbortError(error: unknown): boolean {

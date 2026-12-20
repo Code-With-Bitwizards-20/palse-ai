@@ -6,9 +6,9 @@ import { APP_CONFIG } from '@/config/app';
 
 export const metadata: Metadata = {
   metadataBase: new URL(APP_CONFIG.url || 'https://palse-ai-by-code-with-bitwizards.vercel.app'),
-  title: 'PulseCut AI — Cloud-Powered Video to Shorts Studio',
+  title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
   description:
-    'AI-powered video clipping studio. Upload your video, let our cloud workers analyze and create platform-ready Shorts with smart reframing, captions, and professional editing.',
+    '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
   keywords: [
     'video to shorts',
     'AI video editor',
@@ -38,9 +38,9 @@ export const metadata: Metadata = {
   },
   manifest: '/manifest.webmanifest',
   openGraph: {
-    title: 'PulseCut AI — Cloud-Powered Video to Shorts Studio',
+    title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
-      'AI-powered video clipping studio. Upload your video, let our cloud workers analyze and create platform-ready Shorts with smart reframing, captions, and professional editing.',
+      '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
     type: 'website',
     locale: 'en_US',
     siteName: 'PulseCut AI',
@@ -48,9 +48,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'PulseCut AI — Cloud-Powered Video to Shorts Studio',
+    title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
-      'AI-powered video clipping studio. Upload your video, let our cloud workers analyze and create platform-ready Shorts with smart reframing, captions, and professional editing.',
+      '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
   },
 };
 

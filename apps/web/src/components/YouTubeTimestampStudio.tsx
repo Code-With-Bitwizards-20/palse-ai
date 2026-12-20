@@ -29,7 +29,9 @@ import {
 import { clientProjectStore, SavedYouTubeEdlRecord } from '@/lib/indexedDBStore';
 import {
   getYouTubeStreamInfo,
+  getDefaultYouTubeProxyUrl,
   YouTubeExtractionError,
+  YOUTUBE_PROXY_REQUIRED_MESSAGE,
   type YouTubeStreamInfo,
 } from '@/lib/youtubeClient';
 import {
@@ -187,13 +189,20 @@ export function YouTubeTimestampStudio({
   const resolvedTitle = streamInfo?.title || importedMeta.title || initialTitle;
   const resolvedAuthor = streamInfo?.author || importedMeta.author || author;
 
-  // Hydrate optional CORS proxy from localStorage.
+  // Hydrate the CORS proxy: saved override, else NEXT_PUBLIC_YOUTUBE_PROXY_URL.
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(CORS_PROXY_STORAGE_KEY);
-      if (saved) setCorsProxy(saved);
+      if (saved) {
+        setCorsProxy(saved);
+      } else {
+        const fromEnv = getDefaultYouTubeProxyUrl();
+        if (fromEnv) setCorsProxy(fromEnv);
+      }
     } catch {
-      // localStorage unavailable (private mode) — proxy stays session-only.
+      // localStorage unavailable (private mode) — use the env default.
+      const fromEnv = getDefaultYouTubeProxyUrl();
+      if (fromEnv) setCorsProxy(fromEnv);
     }
   }, []);
 
@@ -446,16 +455,23 @@ export function YouTubeTimestampStudio({
   };
 
   const handleLoadStream = async () => {
-    setIsLoadingStream(true);
     setStreamError(null);
-    setStreamStatus('Resolving YouTube stream URLs via /api/youtube/resolve...');
+    if (!corsProxy.trim()) {
+      setStreamInfo(null);
+      setStreamStatus('');
+      setStreamError(YOUTUBE_PROXY_REQUIRED_MESSAGE);
+      return;
+    }
+    setIsLoadingStream(true);
+    setStreamInfo(null);
+    setStreamStatus('Resolving YouTube streams in your browser with yt-dlp...');
     try {
       const info = await getYouTubeStreamInfo(url || `https://www.youtube.com/watch?v=${videoId}`, {
-        proxyBase: corsProxy.trim() || undefined,
+        proxyBase: corsProxy.trim(),
       });
       setStreamInfo(info);
       setStreamStatus(
-        `Stream ready${info.qualityLabel ? ` • ${info.qualityLabel}` : ''} • via resolver${info.hasAudio ? '' : ' • video-only'}`
+        `Stream ready${info.qualityLabel ? ` • ${info.qualityLabel}` : ''} • extracted in browser${info.hasAudio ? '' : ' • video-only'}`
       );
     } catch (error) {
       const message =
@@ -494,7 +510,7 @@ export function YouTubeTimestampStudio({
     const source = localFile || streamInfo?.videoUrl;
     if (!source) {
       setRenderError(
-        'No source media yet. Load the YouTube stream (needs a configured resolver) or choose a local video file.'
+        'No source media yet. Load the YouTube stream (needs a CORS proxy) or choose a local video file.'
       );
       return;
     }
@@ -601,7 +617,12 @@ export function YouTubeTimestampStudio({
             <button
               type="button"
               onClick={() => processClipsInBrowser(clips)}
-              disabled={isBusy || clips.length === 0}
+              disabled={isBusy || clips.length === 0 || (!streamInfo && !localFile)}
+              title={
+                !streamInfo && !localFile
+                  ? 'Load the YouTube stream or choose a local file above first'
+                  : undefined
+              }
               className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-lg shadow-cyan-500/20 flex items-center gap-1.5"
             >
               <Play className="h-3.5 w-3.5" />
@@ -634,10 +655,10 @@ export function YouTubeTimestampStudio({
           <p className="leading-relaxed">
                             <strong>Zero-Backend Browser Mode:</strong> Timestamp markers (EDL) are stored locally in IndexedDB under{' '}
             <code className="font-mono text-[11px] text-cyan-300">pulsecut:{videoId}:edl</code> and clips are rendered
-            with FFmpeg.wasm on your device — nothing is uploaded to a server. Resolving YouTube streams goes through
-            the server route <code className="font-mono text-[11px]">/api/youtube/resolve</code>, which needs a
-            configured resolver URL. If no resolver is configured, use the local video file fallback. Only process
-            content you own or are authorized to edit.
+            with FFmpeg.wasm on your device — nothing is uploaded to an app server. YouTube streams are extracted in
+            your browser with yt-dlp (Pyodide) through your CORS proxy Worker, and the browser never calls
+            youtube.com directly. If no proxy is configured, use the local video file fallback. Only process content
+            you own or are authorized to edit.
           </p>
         </div>
       </div>
@@ -661,7 +682,7 @@ export function YouTubeTimestampStudio({
           <div className="lg:col-span-7 space-y-3">
             <div>
               <label htmlFor="yt-cors-proxy" className="block text-[11px] font-semibold text-slate-400 mb-1">
-                Resolver URL override (optional, defaults to server YOUTUBE_RESOLVER_URL)
+                CORS Proxy URL (required for YouTube links; defaults to NEXT_PUBLIC_YOUTUBE_PROXY_URL)
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
@@ -669,7 +690,7 @@ export function YouTubeTimestampStudio({
                   type="text"
                   value={corsProxy}
                   onChange={(e) => setCorsProxy(e.target.value)}
-                  placeholder="https://youtube-resolver.your-subdomain.workers.dev"
+                  placeholder="https://youtube-proxy.your-subdomain.workers.dev"
                   className="flex-1 min-w-0 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none"
                 />
                 <button
@@ -683,9 +704,9 @@ export function YouTubeTimestampStudio({
                 </button>
               </div>
               <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
-                The browser calls <code className="font-mono text-[11px]">/api/youtube/resolve</code> on this origin;
-                the server forwards to the configured resolver. It never calls youtube.com directly. If no resolver is
-                configured, use the local file fallback below.
+                The browser downloads and runs yt-dlp with Pyodide, sending its requests through this CORS proxy
+                Worker. The browser never calls youtube.com directly. If no proxy is set, use the local file fallback
+                below.
               </p>
             </div>
 
@@ -702,13 +723,16 @@ export function YouTubeTimestampStudio({
             {streamInfo && (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-[11px] text-emerald-200 space-y-1">
                 <p className="font-bold">
-                  Stream loaded{streamInfo.qualityLabel ? ` (${streamInfo.qualityLabel})` : ''}
-                  {streamInfo.durationSeconds ? ` • ${Math.round(streamInfo.durationSeconds)}s` : ''}
+                  {streamInfo.title || resolvedTitle || `Video ${videoId}`}
+                </p>
+                <p className="text-emerald-200/90">
+                  {streamInfo.author ? `${streamInfo.author} • ` : ''}
+                  {streamInfo.durationSeconds ? `${Math.round(streamInfo.durationSeconds)}s • ` : ''}
+                  {streamInfo.qualityLabel ? `${streamInfo.qualityLabel} • ` : ''}
+                  extracted in browser
                 </p>
                 <p className="text-emerald-300/80 break-all">
-                  Source: {streamInfo.source}
-                  {streamInfo.proxied ? ' via API resolver' : ''}
-                  {streamInfo.audioUrl ? ' • separate audio track attached' : streamInfo.hasAudio ? ' • muxed audio' : ' • video only'}
+                  {streamInfo.audioUrl ? 'Separate audio track attached' : streamInfo.hasAudio ? 'Muxed audio' : 'Video only'}
                 </p>
               </div>
             )}
@@ -842,7 +866,7 @@ export function YouTubeTimestampStudio({
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 Ready. Use <strong>Process Clip in Browser</strong> on any saved timestamp below, or{' '}
                 <strong>Process All Clips in Browser</strong> above. Rendering happens entirely on this device via
-                FFmpeg.wasm (first run downloads ~30 MB core from a CDN).
+                FFmpeg.wasm (first run downloads the core and the extractor runtime from a CDN).
               </p>
             )}
           </div>

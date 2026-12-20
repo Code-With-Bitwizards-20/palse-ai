@@ -7,11 +7,11 @@ import { APP_CONFIG } from '@/config/app';
 export const metadata: Metadata = {
   title: 'Smart Reframe — 9:16, 1:1, 4:5 & 16:9 Video Framing | PulseCut AI',
   description:
-    'Convert widescreen 16:9 videos into 9:16 vertical, 1:1 square, or 4:5 portrait clips on remote FFmpeg workers with gameplay HUD framing and blurred backgrounds.',
+    'Convert widescreen 16:9 videos into 9:16 vertical, 1:1 square, or 4:5 portrait clips in your browser with FFmpeg.wasm, gameplay HUD framing, and blurred backgrounds.',
   alternates: { canonical: `${APP_CONFIG.url}/smart-reframe` },
   openGraph: {
     title: 'Smart Reframe — 9:16, 1:1, 4:5 & 16:9 Video Framing | PulseCut AI',
-    description: 'Remote FFmpeg aspect-ratio cropping, blurred letterbox backgrounds, and GTA/gaming HUD framing.',
+    description: 'In-browser FFmpeg.wasm aspect-ratio cropping, blurred letterbox backgrounds, and GTA/gaming HUD framing.',
     url: `${APP_CONFIG.url}/smart-reframe`,
     siteName: 'PulseCut AI',
     type: 'website',
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'Smart Reframe — PulseCut AI',
-    description: 'Convert widescreen videos into vertical 9:16 and 4:5 clips remotely via FFmpeg.',
+    description: 'Convert widescreen videos into vertical 9:16 and 4:5 clips in your browser with FFmpeg.wasm.',
   },
 };
 
@@ -27,7 +27,7 @@ export default function SmartReframePage() {
   const modes = [
     {
       title: 'AI Smart Pan',
-      desc: 'Smoothed framing coordinates that transition cleanly across widescreen scenes on the remote worker.',
+      desc: 'Smoothed framing coordinates that transition cleanly across widescreen scenes in the browser.',
     },
     {
       title: 'Face / Speaker Focus',
@@ -39,7 +39,7 @@ export default function SmartReframePage() {
     },
     {
       title: 'Multi-Aspect Outputs',
-      desc: 'Render to 9:16 Shorts/Reels, 1:1 Square feeds, 4:5 Portrait, or 16:9 widescreen directly via remote FFmpeg.',
+      desc: 'Render to 9:16 Shorts/Reels, 1:1 Square feeds, 4:5 Portrait, or 16:9 widescreen directly in your browser with FFmpeg.wasm.',
     },
     {
       title: 'Gameplay Focus',
@@ -65,7 +65,7 @@ export default function SmartReframePage() {
           </span>
         </h1>
         <p className="text-sm sm:text-base text-slate-300">
-          PulseCut AI reframes widescreen footage on remote FFmpeg media workers into crisp 9:16, 1:1, 4:5, and 16:9 outputs.
+          PulseCut AI reframes widescreen footage in your browser with FFmpeg.wasm into crisp 9:16, 1:1, 4:5, and 16:9 outputs.
         </p>
         <div className="pt-2">
           <Link

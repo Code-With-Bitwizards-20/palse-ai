@@ -14,25 +14,25 @@ import {
 } from 'lucide-react';
 
 export const metadata: Metadata = {
-  title: 'PulseCut AI — Cloud-Powered Video to Shorts Studio',
+  title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
   description:
-    'AI-powered video clipping studio. Upload your video, let our cloud workers analyze and create platform-ready Shorts with smart reframing, captions, and professional editing.',
+    '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
   alternates: {
     canonical: 'https://palse-ai-by-code-with-bitwizards.vercel.app',
   },
   openGraph: {
-    title: 'PulseCut AI — Cloud-Powered Video to Shorts Studio',
+    title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
-      'AI-powered video clipping studio. Upload your video, let our cloud workers analyze and create platform-ready Shorts with smart reframing, captions, and professional editing.',
+      '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
     url: 'https://palse-ai-by-code-with-bitwizards.vercel.app',
     siteName: 'PulseCut AI',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'PulseCut AI — Cloud-Powered Video to Shorts Studio',
+    title: 'PulseCut AI — Browser-Based Video to Shorts Studio',
     description:
-      'AI-powered video clipping studio. Upload your video, let our cloud workers analyze and create platform-ready Shorts with smart reframing, captions, and professional editing.',
+      '100% browser-based video clipping studio. YouTube links and local uploads become platform-ready Shorts with FFmpeg.wasm, zero backend, and zero API keys.',
   },
 };
 
@@ -50,7 +50,7 @@ export default function HomePage() {
           <div className="flex flex-wrap items-center justify-center gap-3">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/30 bg-brand-500/10 px-4 py-1 text-xs font-semibold text-brand-300 backdrop-blur-md">
               <Zap className="h-4 w-4 text-brand-400" />
-              <span>⚡ Cloud-Powered Processing</span>
+              <span>⚡ 100% Browser Processing</span>
             </div>
             <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-blue-500/10 px-4 py-1 text-xs font-semibold text-blue-300 backdrop-blur-md">
               <Lock className="h-3.5 w-3.5 text-blue-400" />
@@ -58,7 +58,7 @@ export default function HomePage() {
             </div>
             <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-4 py-1 text-xs font-semibold text-emerald-300 backdrop-blur-md">
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
-              <span>🔒 Your data is encrypted in transit and deleted after 24 hours</span>
+              <span>🔒 Your video never leaves your device</span>
             </div>
           </div>
 
@@ -66,12 +66,12 @@ export default function HomePage() {
           <h1 className="text-4xl font-black tracking-tight text-white sm:text-6xl lg:text-7xl max-w-4xl mx-auto leading-[1.12]">
             Turn Long Videos Into{' '}
             <span className="bg-gradient-to-r from-brand-400 via-indigo-300 to-accent-cyan bg-clip-text text-transparent">
-              Powerful Shorts — With Cloud AI.
+              Powerful Shorts — In Your Browser.
             </span>
           </h1>
 
           <p className="mx-auto max-w-2xl text-base sm:text-lg text-slate-200 leading-relaxed font-normal">
-            Upload your video or preview YouTube timestamps. Generate 15s, 30s, 60s, and 90s clips in 9:16, 1:1, 4:5, or 16:9 with draggable captions rendered on remote FFmpeg workers.
+            Upload a local video or paste a YouTube link. Generate 15s, 30s, 60s, and 90s clips in 9:16, 1:1, 4:5, or 16:9. All rendering runs in your browser with FFmpeg.wasm: zero backend, zero database, zero API keys.
           </p>
 
           {/* Primary Action Buttons */}
@@ -98,11 +98,11 @@ export default function HomePage() {
           <div className="pt-4 flex items-center justify-center gap-6 text-xs text-slate-300">
             <span className="flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              Cloud Media Workers
+              FFmpeg.wasm In Your Browser
             </span>
             <span className="flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              Secure Remote Processing
+              No Video Upload To A Server
             </span>
             <span className="flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
@@ -118,12 +118,12 @@ export default function HomePage() {
       {/* 3. HOW IT WORKS SECTION — below-fold, use content-visibility for paint skip */}
       <section id="how-it-works" className="cv-auto mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-12">
         <div className="text-center space-y-3">
-          <span className="text-xs font-bold uppercase tracking-wider text-brand-400">Cloud Pipeline</span>
+          <span className="text-xs font-bold uppercase tracking-wider text-brand-400">Browser Pipeline</span>
           <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
-            How Cloud Video AI Works
+            How Browser Video Clipping Works
           </h2>
           <p className="text-slate-300 max-w-2xl mx-auto text-sm sm:text-base">
-            Your video is uploaded securely, processed by remote AI workers, and your finished Shorts are ready to download.
+            Your video stays on your device. FFmpeg.wasm renders each clip in the browser, and your finished Shorts are ready to download.
           </p>
         </div>
 
@@ -132,9 +132,9 @@ export default function HomePage() {
             <div className="h-10 w-10 rounded-xl bg-brand-500/10 border border-brand-500/20 flex items-center justify-center text-brand-400 font-bold">
               1
             </div>
-            <h3 className="text-lg font-bold text-white">Upload Your Video</h3>
+            <h3 className="text-lg font-bold text-white">Pick A Video Source</h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Upload your video securely via TLS. Files are encrypted in transit and stored temporarily on our cloud workers.
+              Choose a local video file, or paste a YouTube link to extract streams in your browser through your own CORS proxy Worker.
             </p>
           </div>
 
@@ -154,7 +154,7 @@ export default function HomePage() {
             </div>
             <h3 className="text-lg font-bold text-white">Draggable &amp; Styled Captions</h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Drag caption boxes inside the mobile phone preview, customize fonts and backgrounds, and burn them remotely with libass.
+              Drag caption boxes inside the mobile phone preview, customize fonts and backgrounds, and burn them into the MP4 in your browser.
             </p>
           </div>
 
@@ -164,7 +164,7 @@ export default function HomePage() {
             </div>
             <h3 className="text-lg font-bold text-white">Download Ready MP4s</h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Remote FFmpeg workers encode MP4 clips (using GPU NVENC/QSV when available, or remote CPU libx264). Auto-cleaned after retention TTL.
+              FFmpeg.wasm encodes MP4 clips right in this browser tab. Nothing is uploaded or stored, so there is nothing to clean up TTL.
             </p>
           </div>
         </div>
@@ -200,11 +200,11 @@ export default function HomePage() {
             <ShieldCheck className="h-6 w-6" />
           </div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
-            Your Data Is Protected
+            Your Data Stays On Your Device
           </h2>
           <p className="text-slate-200 max-w-2xl mx-auto text-sm sm:text-base leading-relaxed">
-            Your uploaded videos are processed on our secure cloud workers. All uploads are encrypted in transit using TLS.
-            Source files are automatically deleted after 24 hours. We do not sell or share your video data.
+            Your videos are processed in your browser with FFmpeg.wasm. There is no app backend, no database, and no API key.
+            Timestamp markers are saved only in your browser&apos;s IndexedDB. We do not receive or sell your video data.
           </p>
           <div className="pt-2">
             <Link

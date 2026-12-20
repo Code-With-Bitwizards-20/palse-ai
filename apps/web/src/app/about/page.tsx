@@ -5,22 +5,22 @@ import type { Metadata } from 'next';
 import { APP_CONFIG } from '@/config/app';
 
 export const metadata: Metadata = {
-  title: 'About PulseCut AI — Cloud-Powered Video to Shorts Architecture',
+  title: 'About PulseCut AI — Browser-Based Video to Shorts Architecture',
   description:
-    'Learn how PulseCut AI splits 15s–90s videos, burns custom positioned captions, and renders MP4 clips on portable cloud workers without overloading your device.',
+    'Learn how PulseCut AI splits 15s–90s videos, extracts YouTube streams in your browser, and renders MP4 clips with FFmpeg.wasm. Zero backend, zero database, zero API keys.',
   alternates: { canonical: `${APP_CONFIG.url}/about` },
   openGraph: {
-    title: 'About PulseCut AI — Cloud-Powered Video to Shorts Architecture',
+    title: 'About PulseCut AI — Browser-Based Video to Shorts Architecture',
     description:
-      'Portable cloud-first video clipping with FFmpeg workers, real-time SSE job progress, and configurable 24h–48h temporary storage cleanup.',
+      '100% browser-based video clipping with FFmpeg.wasm, in-browser yt-dlp extraction, and local IndexedDB timelines.',
     url: `${APP_CONFIG.url}/about`,
     siteName: 'PulseCut AI',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'About PulseCut AI — Cloud-Powered Video to Shorts Architecture',
-    description: 'Remote FFmpeg worker architecture, SSRF-safe URL import, and official YouTube Timestamp Studio.',
+    title: 'About PulseCut AI — Browser-Based Video to Shorts Architecture',
+    description: 'FFmpeg.wasm browser rendering, browser-side YouTube extraction, and the YouTube Timestamp Studio.',
   },
 };
 
@@ -32,35 +32,35 @@ export default function AboutPage() {
           Engineering Overview
         </span>
         <h1 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-          Cloud-Powered AI for Professional Short-Form Video
+          Browser-Based Video Editing for Short-Form Creators
         </h1>
         <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-          PulseCut AI is built on scalable cloud media workers that handle the heavy lifting — FFmpeg pipelines, GPU-accelerated encoding, Whisper transcription, and smart reframing — so you get professional Shorts without needing powerful local hardware.
+          PulseCut AI runs the full clip workflow in your browser — FFmpeg.wasm rendering, in-browser YouTube stream extraction through a free CORS proxy Worker, timestamp timelines stored in IndexedDB, and smart reframing — with zero backend, zero database, and zero API keys.
         </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4">
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
           <Cloud className="h-6 w-6 text-brand-400" />
-          <h2 className="text-base font-bold text-white">Cloud Media Worker Pipeline</h2>
+          <h2 className="text-base font-bold text-white">FFmpeg.wasm In The Browser</h2>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Our remote workers use FFmpeg with automatic encoder detection (h264_nvenc / h264_qsv / libx264 CPU) to encode multi-aspect clips remotely. Jobs are isolated and temporary files are periodically cleaned up according to retention settings.
+            All rendering runs on your device in a Web Worker using FFmpeg.wasm. Clips are encoded from your local file or from streams extracted in the browser. No video is sent to an app server and there is no temporary storage to clean up.
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
           <ShieldCheck className="h-6 w-6 text-emerald-400" />
-          <h2 className="text-base font-bold text-white">Secure &amp; Private by Design</h2>
+          <h2 className="text-base font-bold text-white">Private by Design</h2>
           <p className="text-xs text-slate-400 leading-relaxed">
-            All uploads travel over HTTPS/TLS to your configured worker. Temporary sources are swept automatically after 24 hours by default. We never sell or share uploaded media.
+            Your video file never leaves your browser. YouTube links require a CORS proxy Worker that forwards requests only and stores nothing. Timestamp timelines stay in your browser&apos;s IndexedDB.
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 space-y-3">
           <Zap className="h-6 w-6 text-amber-400" />
-          <h2 className="text-base font-bold text-white">Real-Time SSE Progress</h2>
+          <h2 className="text-base font-bold text-white">Live Render Progress</h2>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Jobs stream live progress events to the browser using Server-Sent Events. Watch your video move through Queued → Analyzing → Rendering → Validated → Complete in real time with instant cancel support.
+            Watch each clip move through loading, downloading, and encoding in real time, with instant cancel support. The &quot;Process Clip in Browser&quot; buttons need a loaded stream or a local file first.
           </p>
         </div>
 
@@ -74,9 +74,9 @@ export default function AboutPage() {
       </div>
 
       <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-8 text-center space-y-4">
-        <h2 className="text-xl font-bold text-white">Ready to create Shorts with cloud AI?</h2>
+        <h2 className="text-xl font-bold text-white">Ready to create Shorts in your browser?</h2>
         <p className="text-xs text-slate-400 max-w-md mx-auto">
-          Upload your video and let our cloud workers do the work. No account required, no local hardware needed.
+          Pick a local video file or paste a YouTube link. No account, no backend, no API keys.
         </p>
         <Link
           href="/studio"

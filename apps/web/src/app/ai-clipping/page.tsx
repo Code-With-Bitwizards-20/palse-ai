@@ -7,12 +7,12 @@ import { APP_CONFIG } from '@/config/app';
 export const metadata = {
   title: 'AI Clipping Modes — Multi-Duration & Sequential Splits | PulseCut AI',
   description:
-    'Generate 15s, 30s, 60s, and 90s clips in batch, split full videos sequentially, or cut custom timestamp ranges on remote PulseCut AI workers.',
+    'Generate 15s, 30s, 60s, and 90s clips in batch, split full videos sequentially, or cut custom timestamp ranges in your browser with FFmpeg.wasm.',
   alternates: { canonical: `${APP_CONFIG.url}/ai-clipping` },
   openGraph: {
     title: 'AI Clipping Modes — Multi-Duration & Sequential Splits | PulseCut AI',
     description:
-      'Generate 15s–90s batch clips or custom highlight cuts with remote FFmpeg workers.',
+      'Generate 15s–90s batch clips or custom highlight cuts in your browser with FFmpeg.wasm.',
     url: `${APP_CONFIG.url}/ai-clipping`,
     siteName: 'PulseCut AI',
     type: 'website',
@@ -35,7 +35,7 @@ export default function AiClippingPage() {
           Two Powerful Clipping Modes
         </h1>
         <p className="text-sm sm:text-base text-gray-300">
-          Whether you want multi-duration batches (15s/30s/60s/90s), full sequential splits, or custom timestamp ranges, PulseCut AI renders exact MP4 segments remotely.
+          Whether you want multi-duration batches (15s/30s/60s/90s), full sequential splits, or custom timestamp ranges, PulseCut AI renders exact MP4 segments in your browser.
         </p>
       </div>
 

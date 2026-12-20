@@ -5,14 +5,14 @@ import type { Metadata } from 'next';
 import { APP_CONFIG } from '@/config/app';
 
 export const metadata: Metadata = {
-  title: 'Video to Shorts Converter — Multi-Duration Cloud Clipper | PulseCut AI',
+  title: 'Video to Shorts Converter — Browser-Based Clipper | PulseCut AI',
   description:
-    'Convert long videos into 15s, 30s, 60s, and 90s vertical Shorts, TikToks, and Reels using remote FFmpeg cloud workers, draggable captions, and phone-frame previews.',
+    'Convert long videos into 15s, 30s, 60s, and 90s vertical Shorts, TikToks, and Reels in your browser with FFmpeg.wasm, draggable captions, and phone-frame previews.',
   alternates: { canonical: `${APP_CONFIG.url}/video-to-shorts` },
   openGraph: {
     title: 'Video to Shorts Converter — PulseCut AI',
     description:
-      'Generate 15s–90s vertical or widescreen clips remotely on cloud workers with positioned captions.',
+      'Generate 15s–90s vertical or widescreen clips in your browser with positioned captions and zero uploads.',
     url: `${APP_CONFIG.url}/video-to-shorts`,
     siteName: 'PulseCut AI',
     type: 'website',
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'Video to Shorts Converter — PulseCut AI',
-    description: 'Remote cloud video-to-shorts clipping in 9:16, 1:1, 4:5, and 16:9.',
+    description: 'Browser-based video-to-shorts clipping in 9:16, 1:1, 4:5, and 16:9.',
   },
 };
 
@@ -31,7 +31,7 @@ export default function VideoToShortsPage() {
       <section className="relative overflow-hidden py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
         <div className="inline-flex items-center gap-2 rounded-full bg-brand-500/10 border border-brand-500/20 px-4 py-1.5 text-xs sm:text-sm font-semibold text-brand-300 mb-6">
           <Cloud className="h-4 w-4 text-brand-400" />
-          Cloud-Powered Processing • Zero Local Hardware Load
+          100% Browser Processing • Your Video Stays On Your Device
         </div>
 
         <h1 className="text-4xl sm:text-6xl font-black tracking-tight text-white max-w-4xl mx-auto leading-tight">
@@ -42,7 +42,7 @@ export default function VideoToShortsPage() {
         </h1>
 
         <p className="mt-6 text-lg sm:text-xl text-slate-300 max-w-2xl mx-auto leading-relaxed">
-          The high-performance cloud studio that cuts, reframes to 9:16, generates kinetic subtitles, and renders 60 FPS MP4s on dedicated remote media workers.
+          The browser studio that cuts, reframes to 9:16, generates kinetic subtitles, and renders MP4s with FFmpeg.wasm on your device. Zero backend, zero API keys.
         </p>
 
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
@@ -80,9 +80,9 @@ export default function VideoToShortsPage() {
             <div className="h-10 w-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
               <Cloud className="h-5 w-5" />
             </div>
-            <h3 className="text-xl font-bold text-white">Zero Device Load</h3>
+            <h3 className="text-xl font-bold text-white">Zero Uploads, Zero Backend</h3>
             <p className="text-sm text-slate-400 leading-relaxed">
-              Your computer is never burdened with heavy video encoding. All demuxing, trimming, caption burn-in, and MP4 muxing happens on remote workers with automatic 24h file cleanup.
+              Your video never leaves your browser. Demuxing, trimming, caption burn-in, and MP4 muxing run locally with FFmpeg.wasm, so there is no server storage to clean up.
             </p>
           </div>
 

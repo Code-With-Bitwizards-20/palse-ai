@@ -8,12 +8,12 @@ import { APP_CONFIG } from '@/config/app';
 export const metadata: Metadata = {
   title: 'AI Captions & Draggable Subtitle Burn-In — PulseCut AI',
   description:
-    'Customize caption position, font, color, and background opacity in phone-frame preview and burn animated subtitles remotely into MP4 clips with libass.',
+    'Customize caption position, font, color, and background opacity in phone-frame preview and burn animated subtitles into MP4 clips in your browser with FFmpeg.wasm.',
   alternates: { canonical: `${APP_CONFIG.url}/ai-captions` },
   openGraph: {
     title: 'AI Captions & Draggable Subtitle Burn-In — PulseCut AI',
     description:
-      'Interactive caption placement, 12 themes, SRT/VTT exports, and remote FFmpeg ASS subtitle rendering.',
+      'Interactive caption placement, 12 themes, SRT/VTT exports, and in-browser FFmpeg.wasm subtitle rendering.',
     url: `${APP_CONFIG.url}/ai-captions`,
     siteName: 'PulseCut AI',
     type: 'website',
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'AI Captions & Draggable Subtitle Burn-In — PulseCut AI',
-    description: 'Position captions in a vertical phone preview and render them remotely into MP4 clips.',
+    description: 'Position captions in a vertical phone preview and render them into MP4 clips in your browser.',
   },
 };
 
@@ -31,7 +31,7 @@ export default function AiCaptionsPage() {
       <div className="text-center space-y-4 max-w-3xl mx-auto">
         <div className="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 border border-brand-500/20 px-3.5 py-1 text-xs font-semibold text-brand-300">
           <Type className="h-3.5 w-3.5" />
-          <span>Cloud-Rendered Kinetic Caption Engine</span>
+          <span>In-Browser Kinetic Caption Engine</span>
         </div>
         <h1 className="text-4xl sm:text-6xl font-black text-white tracking-tight">
           Animated Subtitles That{' '}

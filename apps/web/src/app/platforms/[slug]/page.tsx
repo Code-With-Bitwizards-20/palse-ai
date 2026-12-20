@@ -21,7 +21,7 @@ export async function generateMetadata({
 
   return {
     title: `${preset.name} Video Specs & Safe Zones | PulseCut AI`,
-    description: `${preset.name} aspect ratios, dimensions, UI safe margins, and rendering specs supported by PulseCut AI remote workers.`,
+    description: `${preset.name} aspect ratios, dimensions, UI safe margins, and rendering specs supported by PulseCut AI browser rendering.`,
     alternates: { canonical: `${APP_CONFIG.url}/platforms/${slug}` },
     openGraph: {
       title: `${preset.name} Video Specs & Safe Zones | PulseCut AI`,

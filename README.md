@@ -61,7 +61,7 @@ Browser (Next.js app on Vercel — static assets + client code)
    └─ Blob URL preview + direct MP4 / SRT / VTT download
 ```
 
-No server-side video processing is required. The first FFmpeg render downloads the ~30 MB WASM core from jsDelivr (with an unpkg fallback); subsequent runs use the browser cache. Remote media URLs are fetched directly when the host allows CORS, or through an optional user-supplied CORS proxy. YouTube stream resolution is best-effort (InnerTube via proxy or `ytdl-browser` with a prefix proxy); local MP4 upload is always the most reliable path.
+No server-side video processing is required. The first FFmpeg render downloads the WASM core from jsDelivr; subsequent runs use the browser cache. YouTube links are extracted in the browser with yt-dlp on Pyodide (`@project516/yt-dlp-wasm`). All extractor requests go through your own free Cloudflare Worker CORS proxy (`workers/youtube-proxy/`); the browser never calls youtube.com directly. Local MP4 upload stays available as the guaranteed fallback.
 
 ---
 
@@ -71,7 +71,7 @@ No server-side video processing is required. The first FFmpeg render downloads t
 - **Styling**: Tailwind CSS v3 + custom design system
 - **Video Processing**: `@ffmpeg/ffmpeg` + `@ffmpeg/core` 0.12.10 (FFmpeg.wasm Web Worker, libx264/AAC, drawtext captions)
 - **Browser Persistence**: IndexedDB (projects + YouTube EDL markers), Cache Storage (FFmpeg core), localStorage (optional CORS proxy URL)
-- **YouTube Helpers**: `ytdl-browser` (optional, prefix proxy) + InnerTube client-side requests
+- **YouTube Extraction**: `@project516/yt-dlp-wasm` (yt-dlp on Pyodide in a Web Worker) + free Cloudflare Worker CORS proxy (`workers/youtube-proxy/`)
 - **Local Intelligence**: on-device hooks, filename, engagement, and platform metadata generators
 - **Monorepo**: npm workspaces (`apps/web`, `packages/*`, optional legacy `services/media-worker`)
 
@@ -136,7 +136,7 @@ The first render downloads the FFmpeg.wasm core from jsDelivr; your browser must
 
 > [!IMPORTANT]
 > **YouTube links and browser limits:**
-> Pasting a `youtube.com/watch` or `youtu.be` URL opens the **Official YouTube Timestamp Studio** with the privacy-enhanced embed player, timestamp markers, IndexedDB persistence (`pulsecut:<videoId>:edl`), JSON export/import, and CSV export. Stream resolution goes through the server route `/api/youtube/resolve`, which forwards to the free resolver Worker in `workers/youtube-resolver/` (configured with `YOUTUBE_RESOLVER_URL`). The browser never calls youtube.com directly. If no resolver is configured, use the local video file fallback to render clips.
+> Pasting a `youtube.com/watch` or `youtu.be` URL opens the **Official YouTube Timestamp Studio** with the privacy-enhanced embed player, timestamp markers, IndexedDB persistence (`pulsecut:<videoId>:edl`), JSON export/import, and CSV export. Stream resolution runs in the browser: yt-dlp on Pyodide (`@project516/yt-dlp-wasm`) sends every request through the free CORS proxy Worker in `workers/youtube-proxy/`. Set the Worker URL in `NEXT_PUBLIC_YOUTUBE_PROXY_URL` or paste it in the Studio CORS Proxy field. If no proxy is configured, use the local video file fallback to render clips. Browser-side extraction needs JSPI (Chrome/Edge 137+, Firefox 153+, Safari 27+); older browsers should use local file upload.
 
 ---
 
@@ -149,9 +149,9 @@ The Studio is fully browser-side, so a standard Next.js deploy on Vercel's free 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Code-With-Bitwizards-20/palse-ai)
 
 - Root directory / monorepo install is auto-detected by Vercel (`apps/web` Next.js app).
-- Set `YOUTUBE_RESOLVER_URL` to the deployed Worker URL (for example `https://youtube-resolver.<your-subdomain>.workers.dev`) to enable YouTube link resolution. Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
+- **Deploy the free CORS proxy Worker:** run `npm i -g wrangler`, `wrangler login`, then `cd workers/youtube-proxy && wrangler deploy`. Wrangler prints the Worker URL (for example `https://youtube-proxy.<your-subdomain>.workers.dev`). No API key is needed.
 
-- **Deploy the free resolver Worker:** run `cd workers/youtube-resolver`, then `npx wrangler login` and `npx wrangler deploy`. Copy the printed URL into `YOUTUBE_RESOLVER_URL` in Vercel. No API key is needed.
+- Set `NEXT_PUBLIC_YOUTUBE_PROXY_URL` in Vercel to the deployed Worker URL to enable YouTube link mode. Users can also paste the URL in the Studio CORS Proxy field. Optionally set `NEXT_PUBLIC_APP_URL` to your deployment URL.
 
 - Confirm `npm run build` passes locally, then test both the YouTube link path and the local file upload fallback in the Studio.
 
